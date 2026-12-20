@@ -9,15 +9,33 @@ from app.ids import IDSConfig
 from app.main import create_app
 
 
-def b64(n: int, fill: int = 1) -> str:
+def _url(u: str) -> str:
+    from app.config import _normalize_db_url
+
+    return _normalize_db_url(u)
+
+
+def b64(n: int) -> str:
     return base64.b64encode(os.urandom(n)).decode()
 
 
 @pytest.fixture
 def app(tmp_path):
+    # Set TEST_DATABASE_URL to run the suite against PostgreSQL instead of SQLite.
+    pg_url = os.getenv("TEST_DATABASE_URL")
+    if pg_url:
+        from sqlalchemy import create_engine
+
+        from app.config import _normalize_db_url
+        from app.db import Base
+        import app.models  # noqa: F401
+
+        engine = create_engine(_normalize_db_url(pg_url))
+        Base.metadata.drop_all(engine)
+        engine.dispose()
     settings = Settings(
         env="test",
-        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        database_url=_url(pg_url) if pg_url else f"sqlite:///{tmp_path / 'test.db'}",
         secret_key="test-secret-key-that-is-long-enough-for-hs256",
         static_dir=tmp_path / "no-frontend",
     )

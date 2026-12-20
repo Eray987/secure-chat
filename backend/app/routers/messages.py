@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import and_, case, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -21,17 +21,25 @@ def _pair(a: str, b: str):
 
 @router.get("/conversations", response_model=list[ConversationOut])
 def conversations(request: Request, me: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    peer_col = case((Message.sender_id == me.id, Message.recipient_id), else_=Message.sender_id).label("peer_id")
-    latest = (
-        select(peer_col, func.max(Message.id).label("last_id"))
+    # Latest message id per direction, then reduced to latest per peer. Kept simple and
+    # portable across SQLite and PostgreSQL.
+    last_by_peer: dict[str, int] = {}
+    for sender, recipient, last_id in db.execute(
+        select(Message.sender_id, Message.recipient_id, func.max(Message.id))
         .where(or_(Message.sender_id == me.id, Message.recipient_id == me.id))
-        .group_by(peer_col)
-        .subquery()
-    )
+        .group_by(Message.sender_id, Message.recipient_id)
+    ):
+        peer_id = recipient if sender == me.id else sender
+        last_by_peer[peer_id] = max(last_by_peer.get(peer_id, 0), last_id)
+    if not last_by_peer:
+        return []
     rows = db.execute(
         select(Message, User)
-        .join(latest, Message.id == latest.c.last_id)
-        .join(User, User.id == latest.c.peer_id)
+        .join(User, or_(
+            and_(Message.sender_id == me.id, User.id == Message.recipient_id),
+            and_(Message.recipient_id == me.id, User.id == Message.sender_id),
+        ))
+        .where(Message.id.in_(last_by_peer.values()))
         .order_by(Message.id.desc())
     ).all()
 

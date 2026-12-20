@@ -33,10 +33,9 @@ def get_current_user(
 
 
 def client_ip(request: Request) -> str:
-    # Behind a proxy (Render, Fly) the real client is the first X-Forwarded-For entry.
-    fwd = request.headers.get("x-forwarded-for", "")
-    if fwd:
-        return fwd.split(",")[0].strip()[:64]
+    # Behind a reverse proxy, uvicorn's --proxy-headers sets request.client from
+    # X-Forwarded-For for trusted proxies only. Reading the header ourselves would let
+    # anyone spoof their IP and dodge the per-IP login lockout.
     return request.client.host if request.client else "unknown"
 
 

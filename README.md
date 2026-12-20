@@ -1,0 +1,134 @@
+# Secure Chat
+
+An end-to-end encrypted web messenger. Messages are encrypted in the browser with keys the server never has, so the server stores and relays only ciphertext. A built-in intrusion detection system pauses spammers and locks out password guessing.
+
+**Stack:** FastAPI · WebSockets · SQLAlchemy (PostgreSQL / SQLite) · React 19 + TypeScript · Web Crypto API · Docker
+
+![Chat](docs/screenshots/02_chat.png)
+
+The **Server view** toggle swaps every message for exactly what the database holds:
+
+![Server view](docs/screenshots/03_server_view.png)
+
+| Safety code verification | Spam protection | Mobile |
+| --- | --- | --- |
+| ![Safety code](docs/screenshots/04_safety.png) | ![Blocked](docs/screenshots/05_blocked.png) | ![Mobile](docs/screenshots/07_mobile_chat.png) |
+
+## Features
+
+- One-to-one chat in real time over WebSockets, with read receipts, typing and presence
+- End-to-end encryption: ECDH P-256 key agreement, HKDF, AES-256-GCM
+- Passwords never leave the browser; the server only sees a derived authentication key
+- Log in from any browser: your private key is stored server-side in a form only your password can unlock
+- Safety codes and key pinning to detect a swapped key (man-in-the-middle)
+- Intrusion detection: message flooding, repeated-message spam, login brute force, with escalating blocks and an audit table
+- Responsive layout, light and dark themes
+- Tested backend (pytest), CI on GitHub Actions, one-command deploy to Render
+
+## How the encryption works
+
+```mermaid
+sequenceDiagram
+    participant A as Alice's browser
+    participant S as Server
+    participant B as Bob's browser
+    Note over A: PBKDF2(password) → auth key + wrap key
+    A->>S: register(auth key, public key, private key wrapped with wrap key)
+    Note over S: stores Argon2(auth key), public key, wrapped blob
+    A->>S: GET Bob's public key
+    Note over A: ECDH(Alice priv, Bob pub) → HKDF → AES-GCM key
+    A->>S: {iv, ciphertext, repeat tag}
+    S->>B: {iv, ciphertext}
+    Note over B: ECDH(Bob priv, Alice pub) → same key → decrypt
+```
+
+1. **Password → two keys.** The browser runs PBKDF2-SHA256 (600,000 iterations) on the password. Half of the output is an *auth key* sent to the server, which stores it only as an Argon2 hash. The other half is a *wrap key* that never leaves the browser.
+2. **Identity key pair.** On sign-up the browser generates an ECDH P-256 key pair. The private key is encrypted with the wrap key (AES-GCM) before upload, so you can sign in from another device, but the server cannot use it. After unlocking, it is kept as a non-extractable `CryptoKey`.
+3. **Conversation keys.** Both participants compute the same shared secret with ECDH and derive two keys from it with HKDF: an AES-256-GCM key for messages and an HMAC key for spam detection. The sender→recipient direction is bound as additional authenticated data.
+4. **Spam detection without reading messages.** Each message carries an HMAC "repeat tag" of its normalized text. The server can see that the same tag repeats, but without the HMAC key it cannot work out what the message says, not even for short words like "ok".
+5. **Verifying keys.** Each contact's key fingerprint is pinned on first use; if it ever changes, the app warns you and pauses sending. Comparing the 30-digit safety code in person confirms that nobody, the server included, has substituted a key.
+
+## Intrusion detection
+
+| Rule | Default | Response |
+| --- | --- | --- |
+| Flooding | more than 10 messages in 5 s | Sending paused |
+| Repeated message | same repeat tag 5 times in a row | Sending paused |
+| Escalation | each new block within 24 h | Pause doubles: 30 s, 60 s, 120 s… (max 15 min) |
+| Login brute force | 5 failures per username in 15 min, or 30 per IP | Login locked for 5 min |
+
+Rules are keyed by the authenticated user id, so renaming yourself does not reset a block. Every block is written to the `security_events` table. Thresholds live in `IDSConfig` in [`backend/app/ids.py`](backend/app/ids.py).
+
+## Security model and limits
+
+What the server **can't** do: read messages, learn your password, or use your private key.
+
+What it **can** see: who talks to whom and when, message sizes, and your username. Hiding that metadata needs much heavier designs (for example sealed sender or mixnets).
+
+Known limits, stated plainly:
+
+- **Web E2E trusts the code it is served.** A compromised server could ship malicious JavaScript. Native apps and signed builds reduce this; this project mitigates it with a strict Content Security Policy and no third-party scripts.
+- **No forward secrecy.** One long-term key pair per user. A leaked private key and password would expose past messages. The Signal protocol's Double Ratchet solves this and is the natural next step.
+- **Forgotten password = lost messages**, because the password is what unlocks the key.
+- **Single server process.** Live connections and intrusion-detection counters are in memory; scaling out would need Redis pub/sub and a shared store.
+
+## Run locally
+
+Requirements: Python 3.12+ and Node 20+.
+
+```bash
+# backend (terminal 1)
+cd backend
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+uvicorn --factory app.main:create_app --reload --port 8000
+
+# frontend (terminal 2)
+cd frontend
+npm install
+npm run dev        # http://localhost:5173, proxies /api and /ws to :8000
+```
+
+Open the app in two browser profiles (or a normal and a private window), create two accounts and start chatting. SQLite is used by default; API docs are at http://localhost:8000/api/docs.
+
+**With Docker (app + PostgreSQL):** `docker compose up --build`, then open http://localhost:8000.
+
+## Tests
+
+```bash
+cd backend && pytest -q
+# against PostgreSQL:
+TEST_DATABASE_URL=postgresql://user@localhost/securechat_test pytest -q
+```
+
+The suite covers registration and login, brute-force lockout, that messages reach only the sender and recipient, spam blocking and security headers.
+
+## Deploy to Render (free)
+
+1. Fork or push this repo to GitHub.
+2. On [Render](https://render.com): **New → Blueprint** and select the repo. [`render.yaml`](render.yaml) creates the web service, a PostgreSQL database and a random `SECRET_KEY`.
+3. Wait for the build, then open the `*.onrender.com` URL. HTTPS and WSS are handled by Render.
+
+Free Render instances sleep when idle (the first request takes ~30 s) and free databases expire after 30 days.
+
+## Project structure
+
+```
+backend/
+  app/
+    main.py         app factory, security headers, serves the built frontend
+    realtime.py     WebSocket endpoint and connection manager
+    ids.py          intrusion detection
+    routers/        auth, users, messages
+    models.py       users, messages (ciphertext only), security events
+  tests/
+frontend/
+  src/lib/crypto.ts     all cryptography (Web Crypto API)
+  src/lib/realtime.ts   WebSocket client with reconnect
+  src/components/       UI
+Dockerfile, docker-compose.yml, render.yaml
+```
+
+## History
+
+Version 1 was a PySide6 desktop client with a raw TCP socket server and Firebase. Version 2 is a rewrite that moved to the web and redesigned the security model, fixing issues found in review: the server now verifies every session, the client no longer holds database admin credentials, messages of any length are encrypted (hybrid instead of raw RSA), and spam detection no longer leaks message hashes.

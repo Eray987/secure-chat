@@ -1,0 +1,28 @@
+# Local production-like setup: app + PostgreSQL.  Run:  docker compose up --build
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: securechat
+      POSTGRES_PASSWORD: securechat
+      POSTGRES_DB: securechat
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U securechat"]
+      interval: 3s
+      retries: 10
+
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://securechat:securechat@db:5432/securechat
+      SECRET_KEY: change-me-local-only-not-for-production
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
