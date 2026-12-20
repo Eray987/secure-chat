@@ -1,0 +1,62 @@
+type P = { size?: number }
+
+const base = (size: number) => ({
+  width: size,
+  height: size,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.8,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+})
+
+export const LockMark = ({ size = 28 }: P) => (
+  <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+    <rect width="32" height="32" rx="7" fill="var(--seal)" />
+    <rect x="9" y="14" width="14" height="11" rx="2" fill="#fff" />
+    <path d="M12 14v-3a4 4 0 0 1 8 0v3" fill="none" stroke="#fff" strokeWidth="2.4" />
+    <circle cx="16" cy="19.5" r="1.6" fill="var(--seal)" />
+  </svg>
+)
+
+export const LockIcon = ({ size = 16 }: P) => (
+  <svg {...base(size)}>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </svg>
+)
+
+export const ShieldCheck = ({ size = 16 }: P) => (
+  <svg {...base(size)}>
+    <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" />
+    <path d="M9 12l2 2 4-4" />
+  </svg>
+)
+
+export const SearchIcon = ({ size = 16 }: P) => (
+  <svg {...base(size)}>
+    <circle cx="11" cy="11" r="7" />
+    <path d="M20 20l-3.5-3.5" />
+  </svg>
+)
+
+export const SendIcon = ({ size = 18 }: P) => (
+  <svg {...base(size)}>
+    <path d="M4 12l16-8-6 16-2.5-6.5L4 12z" />
+  </svg>
+)
+
+export const BackIcon = ({ size = 18 }: P) => (
+  <svg {...base(size)}>
+    <path d="M15 5l-7 7 7 7" />
+  </svg>
+)
+
+export const CheckIcon = ({ double = false, size = 14 }: P & { double?: boolean }) => (
+  <svg {...base(size)} width={double ? Math.round(size * 1.17) : size} strokeWidth={2.2} viewBox={double ? '0 0 28 24' : '0 0 24 24'}>
+    <path d="M4 12.5l4.5 4.5L18 7.5" />
+    {double && <path d="M12 16l1 1L22.5 7.5" />}
+  </svg>
+)

@@ -1,0 +1,233 @@
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import type { Peer } from '../lib/api'
+import type { ConnectionState } from '../lib/realtime'
+import type { Session } from '../lib/session'
+import type { ChatMessage } from './ChatApp'
+import { BackIcon, CheckIcon, LockIcon, SendIcon, ShieldCheck } from './Icons'
+import { SafetyDialog } from './SafetyDialog'
+import { Avatar, clockTime, dayLabel } from './ui'
+
+const MAX_LEN = 4000
+
+type Props = {
+  me: Session
+  peer?: Peer
+  messages?: ChatMessage[]
+  typing: boolean
+  conn: ConnectionState
+  blockedUntil: number
+  blockReason: string
+  keyChanged: boolean
+  verified: boolean
+  onSend: (text: string) => Promise<void>
+  onTyping: () => void
+  onBack: () => void
+  onAcceptKey: (peerId: string) => void
+  onSetVerified: (peerId: string, v: boolean) => void
+}
+
+export function ChatPane(props: Props) {
+  const { me, peer, messages, typing, conn, blockedUntil, blockReason, keyChanged, verified } = props
+  const [draft, setDraft] = useState('')
+  const [serverView, setServerView] = useState(false)
+  const [safetyOpen, setSafetyOpen] = useState(false)
+  const [now, setNow] = useState(() => Date.now() / 1000)
+  const listRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  const blockedFor = Math.max(0, Math.ceil(blockedUntil - now))
+  useEffect(() => {
+    if (blockedUntil * 1000 <= Date.now()) return
+    setNow(Date.now() / 1000)
+    const t = window.setInterval(() => setNow(Date.now() / 1000), 1000)
+    return () => window.clearInterval(t)
+  }, [blockedUntil])
+
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages?.length, peer?.id, serverView])
+
+  useEffect(() => {
+    setDraft('')
+    setServerView(false)
+    inputRef.current?.focus()
+  }, [peer?.id])
+
+  if (!peer) {
+    return (
+      <section className="pane empty-pane">
+        <div className="explainer">
+          <h2>How your messages stay private</h2>
+          <ol>
+            <li>When you sign up, your browser creates a key pair. The private half never leaves it unencrypted.</li>
+            <li>For each conversation, both browsers derive the same secret key from each other’s public keys.</li>
+            <li>Messages are encrypted with that key before sending. The server stores only the scrambled result.</li>
+          </ol>
+          <p>Open a conversation and switch to “Server view” to see exactly what is stored.</p>
+        </div>
+      </section>
+    )
+  }
+
+  const canSend = !keyChanged && blockedFor === 0 && conn === 'online'
+  const placeholder = keyChanged
+    ? 'Review the key change above before sending'
+    : blockedFor
+      ? `Sending paused for ${blockedFor}s`
+      : conn !== 'online'
+        ? 'Waiting for connection…'
+        : `Message ${peer.username}`
+
+  async function submit() {
+    const text = draft.trim()
+    if (!text || !canSend || text.length > MAX_LEN) return
+    setDraft('')
+    await props.onSend(text)
+  }
+
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      void submit()
+    }
+  }
+
+  return (
+    <section className={`pane ${serverView ? 'server-view' : ''}`} aria-label={`Conversation with ${peer.username}`}>
+      <header className="pane-head">
+        <button className="icon-btn back" onClick={props.onBack} aria-label="Back to conversations">
+          <BackIcon />
+        </button>
+        <Avatar name={peer.username} online={peer.online} />
+        <div className="pane-title">
+          <h2>{peer.username}</h2>
+          <span className="pane-status">{typing ? 'typing…' : peer.online ? 'online' : 'offline'}</span>
+        </div>
+        <div className="pane-actions">
+          <button className={`chip ${verified ? 'verified' : ''}`} onClick={() => setSafetyOpen(true)}>
+            {verified ? <ShieldCheck /> : <LockIcon />}
+            {verified ? 'Verified' : 'Verify'}
+          </button>
+          <div className="segmented" role="group" aria-label="Display">
+            <button aria-pressed={!serverView} onClick={() => setServerView(false)}>
+              Messages
+            </button>
+            <button aria-pressed={serverView} onClick={() => setServerView(true)}>
+              Server view
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {keyChanged && (
+        <div className="banner warn" role="alert">
+          <p>
+            <strong>{peer.username}’s security key has changed.</strong> This happens if they created a new account
+            key, but it can also mean someone is intercepting the conversation. Compare safety codes before you
+            continue.
+          </p>
+          <div className="banner-actions">
+            <button onClick={() => setSafetyOpen(true)}>Compare safety code</button>
+            <button className="ghost" onClick={() => props.onAcceptKey(peer.id)}>
+              Accept new key
+            </button>
+          </div>
+        </div>
+      )}
+      {blockedFor > 0 && (
+        <div className="banner danger" role="status">
+          <p>
+            <strong>Sending paused for {blockedFor}s.</strong> {blockReason || 'Too many messages in a short time'}. Our
+            spam protection lifts the pause automatically.
+          </p>
+        </div>
+      )}
+      {serverView && (
+        <div className="banner info">
+          <p>
+            This is what the server stores for each message: a random IV and AES-256-GCM ciphertext. Without the key
+            that only you and {peer.username} can derive, it’s unreadable.
+          </p>
+        </div>
+      )}
+
+      <div className="messages" ref={listRef} aria-live="polite" aria-relevant="additions">
+        {!messages && <p className="center-note">Loading messages…</p>}
+        {messages?.length === 0 && (
+          <p className="center-note">
+            <LockIcon /> Messages to {peer.username} are end-to-end encrypted. Say hello.
+          </p>
+        )}
+        {messages?.map((m, i) => {
+          const mine = m.sender_id === me.user.id
+          const showDay = i === 0 || dayLabel(messages[i - 1].created_at) !== dayLabel(m.created_at)
+          return (
+            <Fragment key={m.clientId ?? m.id}>
+              {showDay && <div className="day">{dayLabel(m.created_at)}</div>}
+              <div className={`msg ${mine ? 'mine' : 'theirs'} ${m.failed ? 'failed' : ''}`}>
+                <div className="bubble">
+                  {serverView ? (
+                    <code className="cipher">
+                      <span className="cipher-label">iv</span> {m.iv}
+                      {'\n'}
+                      <span className="cipher-label">ct</span> {m.ciphertext}
+                    </code>
+                  ) : m.text === null ? (
+                    <em className="undecryptable">This message can’t be decrypted with the current keys.</em>
+                  ) : (
+                    <span className="text">{m.text}</span>
+                  )}
+                  <span className="meta">
+                    {clockTime(m.created_at)}
+                    {mine && !m.failed && (m.pending ? <span className="sending">sending</span> : <span className={m.read_at ? 'ticks read' : 'ticks'} aria-label={m.read_at ? 'Read' : 'Delivered'}><CheckIcon double={!!m.read_at} /></span>)}
+                  </span>
+                </div>
+                {m.failed && <div className="failed-note">Not sent: {m.failed}</div>}
+              </div>
+            </Fragment>
+          )
+        })}
+      </div>
+
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit()
+        }}
+      >
+        <textarea
+          ref={inputRef}
+          rows={1}
+          value={draft}
+          maxLength={MAX_LEN}
+          placeholder={placeholder}
+          aria-label={`Message ${peer.username}`}
+          disabled={keyChanged}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            props.onTyping()
+          }}
+          onKeyDown={onKey}
+        />
+        <button className="send" type="submit" aria-label="Send" disabled={!draft.trim() || !canSend}>
+          <SendIcon />
+        </button>
+      </form>
+
+      {safetyOpen && (
+        <SafetyDialog
+          me={me}
+          peer={peer}
+          verified={verified}
+          onClose={() => setSafetyOpen(false)}
+          onSetVerified={(v) => {
+            props.onSetVerified(peer.id, v)
+            setSafetyOpen(false)
+          }}
+        />
+      )}
+    </section>
+  )
+}

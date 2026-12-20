@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -112,6 +112,12 @@ class MessageOut(BaseModel):
     ciphertext: str
     created_at: datetime
     read_at: datetime | None = None
+
+    @field_validator("created_at", "read_at")
+    @classmethod
+    def _utc(cls, v: datetime | None) -> datetime | None:
+        # SQLite drops tzinfo; always emit explicit UTC so browsers don't read it as local time.
+        return v.replace(tzinfo=timezone.utc) if v is not None and v.tzinfo is None else v
 
 
 class ConversationOut(BaseModel):
