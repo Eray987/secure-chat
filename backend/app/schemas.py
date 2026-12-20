@@ -1,0 +1,142 @@
+"""Request / response schemas."""
+
+from __future__ import annotations
+
+import base64
+import json
+from datetime import datetime
+
+from pydantic import BaseModel, Field, field_validator
+
+USERNAME_PATTERN = r"^[a-z0-9_]{3,20}$"
+
+
+def _check_b64(value: str, *, min_bytes: int = 1, max_bytes: int) -> str:
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("must be base64") from exc
+    if not (min_bytes <= len(raw) <= max_bytes):
+        raise ValueError(f"must decode to {min_bytes}..{max_bytes} bytes")
+    return value
+
+
+class PublicKeyJWK(BaseModel):
+    kty: str
+    crv: str
+    x: str = Field(max_length=64)
+    y: str = Field(max_length=64)
+
+    @field_validator("kty")
+    @classmethod
+    def _kty(cls, v: str) -> str:
+        if v != "EC":
+            raise ValueError("kty must be EC")
+        return v
+
+    @field_validator("crv")
+    @classmethod
+    def _crv(cls, v: str) -> str:
+        if v != "P-256":
+            raise ValueError("crv must be P-256")
+        return v
+
+    def to_json(self) -> str:
+        return json.dumps({"kty": self.kty, "crv": self.crv, "x": self.x, "y": self.y}, separators=(",", ":"))
+
+
+class WrappedKey(BaseModel):
+    iv: str
+    ct: str
+
+    @field_validator("iv")
+    @classmethod
+    def _iv(cls, v: str) -> str:
+        return _check_b64(v, min_bytes=12, max_bytes=12)
+
+    @field_validator("ct")
+    @classmethod
+    def _ct(cls, v: str) -> str:
+        return _check_b64(v, min_bytes=16, max_bytes=512)
+
+
+class RegisterIn(BaseModel):
+    username: str = Field(pattern=USERNAME_PATTERN)
+    auth_key: str  # derived from the password in the browser; the raw password never leaves it
+    public_key: PublicKeyJWK
+    wrapped_private_key: WrappedKey
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _lower(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("auth_key")
+    @classmethod
+    def _auth(cls, v: str) -> str:
+        return _check_b64(v, min_bytes=32, max_bytes=32)
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=32)
+    auth_key: str = Field(min_length=1, max_length=128)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _lower(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
+
+
+class UserOut(BaseModel):
+    id: str
+    username: str
+
+
+class PeerOut(UserOut):
+    public_key: dict
+    online: bool = False
+
+
+class AuthOut(BaseModel):
+    token: str
+    user: UserOut
+    public_key: dict
+    wrapped_private_key: dict
+
+
+class MessageOut(BaseModel):
+    id: int
+    sender_id: str
+    recipient_id: str
+    iv: str
+    ciphertext: str
+    created_at: datetime
+    read_at: datetime | None = None
+
+
+class ConversationOut(BaseModel):
+    peer: PeerOut
+    last_message: MessageOut
+    unread: int
+
+
+class SendIn(BaseModel):
+    """WebSocket 'send' frame."""
+
+    type: str
+    to: str = Field(max_length=36)
+    iv: str
+    ciphertext: str
+    repeat_tag: str | None = Field(default=None, max_length=64)
+    client_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("iv")
+    @classmethod
+    def _iv(cls, v: str) -> str:
+        return _check_b64(v, min_bytes=12, max_bytes=12)
+
+    @field_validator("ciphertext")
+    @classmethod
+    def _ct(cls, v: str) -> str:
+        # 16 KiB of ciphertext is plenty for chat text.
+        return _check_b64(v, min_bytes=17, max_bytes=16 * 1024)

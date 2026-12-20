@@ -1,0 +1,54 @@
+"""Shared FastAPI dependencies and helpers."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from .db import get_db
+from .models import Message, SecurityEvent, User
+from .schemas import MessageOut, PeerOut
+from .security import decode_token
+
+log = logging.getLogger("securechat")
+_bearer = HTTPBearer(auto_error=False)
+
+
+def get_current_user(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    db: Session = Depends(get_db),
+) -> User:
+    if creds is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    user_id = decode_token(creds.credentials, request.app.state.settings.secret_key)
+    user = db.get(User, user_id) if user_id else None
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
+    return user
+
+
+def client_ip(request: Request) -> str:
+    # Behind a proxy (Render, Fly) the real client is the first X-Forwarded-For entry.
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()[:64]
+    return request.client.host if request.client else "unknown"
+
+
+def record_event(db: Session, kind: str, *, user_id=None, username=None, ip=None, detail="") -> None:
+    db.add(SecurityEvent(kind=kind, user_id=user_id, username=username, ip=ip, detail=detail[:255]))
+    db.commit()
+    log.warning("SECURITY %s user=%s ip=%s %s", kind, username or user_id, ip, detail)
+
+
+def peer_out(user: User, online: bool) -> PeerOut:
+    return PeerOut(id=user.id, username=user.username, public_key=json.loads(user.public_key), online=online)
+
+
+def message_out(m: Message) -> MessageOut:
+    return MessageOut.model_validate(m, from_attributes=True)

@@ -1,0 +1,63 @@
+"""Database models.
+
+The server never stores plaintext messages or private keys in usable form:
+- `Message` holds only AES-GCM ciphertext and its IV.
+- `User.wrapped_private_key` is the user's private key encrypted with a key
+  derived from their password *in the browser*; the server cannot unwrap it.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    username: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    auth_hash: Mapped[str] = mapped_column(String(255))
+    public_key: Mapped[str] = mapped_column(Text)  # ECDH P-256 public key, JWK JSON
+    wrapped_private_key: Mapped[str] = mapped_column(Text)  # {"iv","ct"} JSON, opaque to server
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sender_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    recipient_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    iv: Mapped[str] = mapped_column(String(32))
+    ciphertext: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_messages_pair", "sender_id", "recipient_id", "id"),
+        Index("ix_messages_recipient_unread", "recipient_id", "read_at"),
+    )
+
+
+class SecurityEvent(Base):
+    """Intrusion-detection events (spam, flooding, brute force)."""
+
+    __tablename__ = "security_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    username: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    detail: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

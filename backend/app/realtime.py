@@ -1,0 +1,196 @@
+"""WebSocket connection manager and the /ws endpoint."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections import defaultdict
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+from sqlalchemy import or_, select
+from starlette.concurrency import run_in_threadpool
+
+from .deps import message_out, record_event
+from .models import Message, User
+from .schemas import SendIn
+from .security import decode_token
+
+log = logging.getLogger("securechat")
+router = APIRouter()
+
+MAX_FRAME_BYTES = 32 * 1024
+MAX_SOCKETS_PER_USER = 5
+AUTH_TIMEOUT_SECONDS = 10
+
+
+class ConnectionManager:
+    """Tracks open sockets per user. Messages go only to the sender and the recipient."""
+
+    def __init__(self) -> None:
+        self._sockets: dict[str, set[WebSocket]] = defaultdict(set)
+
+    def is_online(self, user_id: str) -> bool:
+        return bool(self._sockets.get(user_id))
+
+    def count(self, user_id: str) -> int:
+        return len(self._sockets.get(user_id, ()))
+
+    def add(self, user_id: str, ws: WebSocket) -> bool:
+        """Returns True if the user just came online."""
+        first = not self._sockets[user_id]
+        self._sockets[user_id].add(ws)
+        return first
+
+    def remove(self, user_id: str, ws: WebSocket) -> bool:
+        """Returns True if the user just went offline."""
+        socks = self._sockets.get(user_id)
+        if not socks:
+            return False
+        socks.discard(ws)
+        if not socks:
+            del self._sockets[user_id]
+            return True
+        return False
+
+    async def send_to_user(self, user_id: str, payload: dict) -> None:
+        text = json.dumps(payload, default=str)
+        for ws in list(self._sockets.get(user_id, ())):
+            try:
+                await ws.send_text(text)
+            except Exception:  # noqa: BLE001 - a dead socket is cleaned up by its own handler
+                pass
+
+
+def _partner_ids(sessionmaker, user_id: str) -> list[str]:
+    with sessionmaker() as db:
+        rows = db.execute(
+            select(Message.sender_id, Message.recipient_id)
+            .where(or_(Message.sender_id == user_id, Message.recipient_id == user_id))
+            .distinct()
+        ).all()
+    return list({a if a != user_id else b for a, b in rows} - {user_id})
+
+
+async def _notify_presence(app, user_id: str, online: bool) -> None:
+    partners = await run_in_threadpool(_partner_ids, app.state.sessionmaker, user_id)
+    for pid in partners:
+        await app.state.manager.send_to_user(pid, {"type": "presence", "user_id": user_id, "online": online})
+
+
+def _store_message(sessionmaker, sender_id: str, body: SendIn):
+    with sessionmaker() as db:
+        if db.get(User, body.to) is None:
+            return None
+        msg = Message(sender_id=sender_id, recipient_id=body.to, iv=body.iv, ciphertext=body.ciphertext)
+        db.add(msg)
+        db.commit()
+        return message_out(msg).model_dump(mode="json")
+
+
+def _log_event(sessionmaker, **kwargs) -> None:
+    with sessionmaker() as db:
+        record_event(db, **kwargs)
+
+
+async def _authenticate(ws: WebSocket) -> User | None:
+    """The first frame must be {"type":"auth","token":...}; tokens stay out of URLs and logs."""
+    try:
+        raw = await asyncio.wait_for(ws.receive_text(), timeout=AUTH_TIMEOUT_SECONDS)
+        frame = json.loads(raw)
+    except (asyncio.TimeoutError, ValueError, WebSocketDisconnect):
+        return None
+    if not isinstance(frame, dict) or frame.get("type") != "auth":
+        return None
+    user_id = decode_token(str(frame.get("token", "")), ws.app.state.settings.secret_key)
+    if not user_id:
+        return None
+
+    def _load():
+        with ws.app.state.sessionmaker() as db:
+            return db.get(User, user_id)
+
+    return await run_in_threadpool(_load)
+
+
+@router.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket) -> None:
+    app = ws.app
+    manager: ConnectionManager = app.state.manager
+    ids = app.state.ids
+
+    await ws.accept()
+    user = await _authenticate(ws)
+    if user is None:
+        await ws.close(code=4401, reason="unauthorized")
+        return
+    if manager.count(user.id) >= MAX_SOCKETS_PER_USER:
+        await ws.close(code=4429, reason="too many connections")
+        return
+
+    came_online = manager.add(user.id, ws)
+    await ws.send_text(json.dumps({"type": "ready", "user_id": user.id, "blocked_until": ids.blocked_until(user.id)}))
+    if came_online:
+        await _notify_presence(app, user.id, True)
+
+    try:
+        while True:
+            raw = await ws.receive_text()
+            if len(raw) > MAX_FRAME_BYTES:
+                await ws.close(code=1009, reason="frame too large")
+                break
+            try:
+                frame = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(frame, dict):
+                continue
+
+            ftype = frame.get("type")
+            if ftype == "ping":
+                await ws.send_text('{"type":"pong"}')
+            elif ftype == "typing" and isinstance(frame.get("to"), str):
+                await manager.send_to_user(frame["to"][:36], {"type": "typing", "from": user.id})
+            elif ftype == "send":
+                await _handle_send(ws, user, frame)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if manager.remove(user.id, ws):
+            await _notify_presence(app, user.id, False)
+
+
+async def _handle_send(ws: WebSocket, user: User, frame: dict) -> None:
+    app = ws.app
+    client_id = str(frame.get("client_id", ""))[:64]
+    try:
+        body = SendIn.model_validate(frame)
+    except ValidationError:
+        await ws.send_text(json.dumps({"type": "error", "client_id": client_id, "error": "invalid message"}))
+        return
+    if body.to == user.id:
+        await ws.send_text(json.dumps({"type": "error", "client_id": client_id, "error": "cannot message yourself"}))
+        return
+
+    verdict = app.state.ids.check_message(user.id, body.repeat_tag)
+    if not verdict.allowed:
+        if verdict.new_block:
+            await run_in_threadpool(
+                _log_event, app.state.sessionmaker, kind=verdict.kind, user_id=user.id, username=user.username,
+                detail=f"{verdict.reason}; blocked until {verdict.blocked_until:.0f}",
+            )
+        await ws.send_text(json.dumps({
+            "type": "blocked", "client_id": client_id, "kind": verdict.kind,
+            "reason": verdict.reason, "blocked_until": verdict.blocked_until,
+        }))
+        return
+
+    stored = await run_in_threadpool(_store_message, app.state.sessionmaker, user.id, body)
+    if stored is None:
+        await ws.send_text(json.dumps({"type": "error", "client_id": client_id, "error": "recipient not found"}))
+        return
+
+    payload = {"type": "message", "message": stored}
+    await app.state.manager.send_to_user(body.to, payload)
+    await app.state.manager.send_to_user(user.id, {**payload, "client_id": client_id})
