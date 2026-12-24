@@ -25,9 +25,9 @@ def get_current_user(
 ) -> User:
     if creds is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    user_id = decode_token(creds.credentials, request.app.state.settings.secret_key)
-    user = db.get(User, user_id) if user_id else None
-    if user is None:
+    claims = decode_token(creds.credentials, request.app.state.settings.secret_key)
+    user = db.get(User, claims[0]) if claims else None
+    if user is None or claims[1] != user.token_version:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
     return user
 

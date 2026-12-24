@@ -246,3 +246,18 @@ class ReactIn(BaseModel):
     def _ct(cls, v: str | None) -> str | None:
         # An emoji is at most a few dozen bytes, plus the 16-byte GCM tag.
         return None if v is None else _check_b64(v, min_bytes=17, max_bytes=80)
+
+
+class ChangePasswordIn(BaseModel):
+    current_auth_key: str = Field(min_length=1, max_length=128)
+    new_auth_key: str
+    wrapped_private_key: WrappedKey  # the same private key, re-wrapped with the new password in the browser
+
+    @field_validator("new_auth_key")
+    @classmethod
+    def _auth(cls, v: str) -> str:
+        return _check_b64(v, min_bytes=32, max_bytes=32)
+
+
+class DeleteAccountIn(BaseModel):
+    auth_key: str = Field(min_length=1, max_length=128)

@@ -29,6 +29,8 @@ class User(Base):
     auth_hash: Mapped[str] = mapped_column(String(255))
     public_key: Mapped[str] = mapped_column(Text)  # ECDH P-256 public key, JWK JSON
     wrapped_private_key: Mapped[str] = mapped_column(Text)  # {"iv","ct"} JSON, opaque to server
+    # Bumped on password change: every token issued before it stops working.
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

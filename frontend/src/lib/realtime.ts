@@ -10,6 +10,7 @@ export type ServerEvent =
   | { type: 'typing'; from: string }
   | { type: 'edited'; message: WireMessage }
   | { type: 'reaction'; message_id: number; user_id: string; iv: string | null; ciphertext: string | null }
+  | { type: 'account_deleted'; user_id: string }
   | { type: 'deleted'; message_id: number; sender_id: string; recipient_id: string }
   | { type: 'pong' }
 
@@ -25,11 +26,13 @@ export class Realtime {
   private token: string
   private onEvent: (e: ServerEvent) => void
   private onState: (s: ConnectionState) => void
+  private onAuthFail: () => void
 
-  constructor(token: string, onEvent: (e: ServerEvent) => void, onState: (s: ConnectionState) => void) {
+  constructor(token: string, onEvent: (e: ServerEvent) => void, onState: (s: ConnectionState) => void, onAuthFail: () => void = () => {}) {
     this.token = token
     this.onEvent = onEvent
     this.onState = onState
+    this.onAuthFail = onAuthFail
     this.connect()
   }
 
@@ -57,7 +60,9 @@ export class Realtime {
     ws.onclose = (ev) => {
       window.clearInterval(this.pingTimer)
       this.onState('offline')
-      if (this.closed || ev.code === 4401) return
+      if (this.closed) return
+      // 4401: the session was ended on the server, e.g. the password was changed on another device.
+      if (ev.code === 4401) return this.onAuthFail()
       const delay = Math.min(1000 * 2 ** this.retry++, 15_000)
       this.reconnectTimer = window.setTimeout(() => this.connect(), delay)
     }

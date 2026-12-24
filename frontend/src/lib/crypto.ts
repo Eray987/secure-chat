@@ -75,6 +75,21 @@ export async function unwrapIdentity(wrapKey: CryptoKey, wrapped: WrappedKey): P
   return subtle.importKey('pkcs8', pkcs8, ECDH, false, ['deriveBits'])
 }
 
+/**
+ * Password change: open the wrapped private key with the old password's wrap key and lock it
+ * again with the new one. The key pair itself doesn't change, so old messages stay readable and
+ * contacts' safety codes stay the same. Throws if the old password is wrong.
+ */
+export async function rewrapIdentity(oldWrapKey: CryptoKey, newWrapKey: CryptoKey, wrapped: WrappedKey): Promise<WrappedKey> {
+  const pkcs8 = new Uint8Array(
+    await subtle.decrypt({ name: 'AES-GCM', iv: fromB64(wrapped.iv), additionalData: WRAP_AAD }, oldWrapKey, fromB64(wrapped.ct)),
+  )
+  const iv = randomBytes(12)
+  const ct = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: WRAP_AAD }, newWrapKey, pkcs8)
+  pkcs8.fill(0)
+  return { iv: toB64(iv), ct: toB64(ct) }
+}
+
 export async function conversationKeys(
   myPrivate: CryptoKey,
   myId: string,

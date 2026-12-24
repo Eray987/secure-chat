@@ -24,6 +24,7 @@ The **Server view** toggle swaps every message for exactly what the database hol
 - End-to-end encryption: ECDH P-256 key agreement, HKDF, AES-256-GCM
 - Passwords never leave the browser; the server only sees a derived authentication key
 - Log in from any browser: your private key is stored server-side in a form only your password can unlock
+- Settings: change your password (the key is re-locked in the browser, other devices are signed out) or delete your account and all its data
 - Safety codes and key pinning to detect a swapped key (man-in-the-middle)
 - Intrusion detection: message flooding, repeated-message spam, login brute force, with escalating blocks
 - Security dashboard for admins: live blocks, login locks and a filterable event log
@@ -55,7 +56,9 @@ sequenceDiagram
 5. **Files.** Each file gets its own random AES-256-GCM key. The browser uploads only the encrypted bytes; the key, IV, file name and type travel inside an end-to-end encrypted message. The server stores an opaque blob and its size, and serves it only to the sender and the recipient.
 6. **Replies and deletion.** Which message you reply to, and the quoted snippet, are inside the encrypted message, so the server can't see who replied to what. *Delete for everyone* wipes the ciphertext (and the file, for a photo) from the database and leaves only a "deleted" marker; *delete for me* hides a message on all of your devices while the other person keeps it.
 7. **Edits and reactions.** An edit is re-encrypted in the browser and replaces the old ciphertext. Reactions are encrypted with the conversation key too (bound to the message and the person reacting), so the server knows that someone reacted, but not with which emoji.
-8. **Verifying keys.** Each contact's key fingerprint is pinned on first use; if it ever changes, the app warns you and pauses sending. Comparing the 30-digit safety code in person confirms that nobody, the server included, has substituted a key.
+8. **Changing the password.** The browser opens the wrapped private key with the old password and locks it again with the new one, so the key pair stays the same: old messages remain readable and contacts' safety codes don't change. Each account has a token version that goes up with every password change, which instantly invalidates sessions on all other devices.
+9. **Deleting the account.** After the password is confirmed, the server deletes the user, every message they sent or received, their files, reactions and hidden-message markers, and anonymises their entries in the security log. People they talked to see the conversation disappear.
+10. **Verifying keys.** Each contact's key fingerprint is pinned on first use; if it ever changes, the app warns you and pauses sending. Comparing the 30-digit safety code in person confirms that nobody, the server included, has substituted a key.
 
 ## Intrusion detection
 

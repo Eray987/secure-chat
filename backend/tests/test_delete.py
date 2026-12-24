@@ -84,6 +84,12 @@ def test_migration_adds_column_to_an_old_database(tmp_path):
     with engine.begin() as c:  # the messages table as the first release created it
         c.execute(text("CREATE TABLE messages (id INTEGER PRIMARY KEY, sender_id VARCHAR(36), recipient_id VARCHAR(36), "
                        "iv VARCHAR(32), ciphertext TEXT, created_at TIMESTAMP, read_at TIMESTAMP)"))
+        c.execute(text("CREATE TABLE users (id VARCHAR(36) PRIMARY KEY, username VARCHAR(32), auth_hash VARCHAR(255), "
+                       "public_key TEXT, wrapped_private_key TEXT, created_at TIMESTAMP)"))
+        c.execute(text("INSERT INTO users (id, username) VALUES ('u1', 'old')"))
     migrate(engine)
     migrate(engine)  # running twice is harmless
-    assert "deleted_at" in {c["name"] for c in inspect(engine).get_columns("messages")}
+    cols = {c["name"] for c in inspect(engine).get_columns("messages")}
+    assert {"deleted_at", "edited_at"} <= cols
+    with engine.connect() as c:  # existing users get token_version 0, so their sessions stay valid
+        assert c.execute(text("SELECT token_version FROM users WHERE id = 'u1'")).scalar() == 0

@@ -57,6 +57,14 @@ class ConnectionManager:
             return True
         return False
 
+    async def close_user(self, user_id: str, code: int = 4401, reason: str = "session ended") -> None:
+        """Disconnect every socket of a user (after a password change or account deletion)."""
+        for ws in list(self._sockets.get(user_id, ())):
+            try:
+                await ws.close(code=code, reason=reason)
+            except Exception:  # noqa: BLE001
+                pass
+
     async def send_to_user(self, user_id: str, payload: dict) -> None:
         text = json.dumps(payload, default=str)
         for ws in list(self._sockets.get(user_id, ())):
@@ -106,13 +114,14 @@ async def _authenticate(ws: WebSocket) -> User | None:
         return None
     if not isinstance(frame, dict) or frame.get("type") != "auth":
         return None
-    user_id = decode_token(str(frame.get("token", "")), ws.app.state.settings.secret_key)
-    if not user_id:
+    claims = decode_token(str(frame.get("token", "")), ws.app.state.settings.secret_key)
+    if not claims:
         return None
 
     def _load():
         with ws.app.state.sessionmaker() as db:
-            return db.get(User, user_id)
+            user = db.get(User, claims[0])
+            return user if user is not None and user.token_version == claims[1] else None
 
     return await run_in_threadpool(_load)
 

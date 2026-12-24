@@ -16,6 +16,7 @@ import { Realtime, type ConnectionState, type ServerEvent } from '../lib/realtim
 import { getPin, setPin, type Session } from '../lib/session'
 import { ChatPane } from './ChatPane'
 import { SecurityPane } from './SecurityPane'
+import { SettingsPane } from './SettingsPane'
 import { Sidebar } from './Sidebar'
 
 export type ChatMessage = WireMessage & {
@@ -30,7 +31,14 @@ export type ConversationState = { last?: ChatMessage; unread: number; updatedAt:
 
 const TYPING_MS = 3500
 
-export function ChatApp({ session, onLogout }: { session: Session; onLogout: () => void }) {
+type AppProps = {
+  session: Session
+  onLogout: () => void
+  onTokenChange: (token: string) => Promise<void>
+  onAccountDeleted: () => Promise<void>
+}
+
+export function ChatApp({ session, onLogout, onTokenChange, onAccountDeleted }: AppProps) {
   const me = session.user
   const [peers, setPeers] = useState<Record<string, Peer>>({})
   const [convs, setConvs] = useState<Record<string, ConversationState>>({})
@@ -44,7 +52,8 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   const [verified, setVerified] = useState<Record<string, boolean>>({})
   const [loadError, setLoadError] = useState('')
   const [isAdmin, setIsAdmin] = useState(false)
-  const [view, setView] = useState<'chat' | 'security'>('chat')
+  const [view, setView] = useState<'chat' | 'security' | 'settings'>('chat')
+  const [rtEpoch, setRtEpoch] = useState(0)
 
   const keysRef = useRef(new Map<string, { fp: string; keys: ConversationKeys }>())
   const peersRef = useRef(peers)
@@ -238,6 +247,20 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
           }))
           break
         }
+        case 'account_deleted': {
+          // Someone we talked to deleted their account; their conversation is gone on the server too.
+          const gone = e.user_id
+          setConvs((c) => {
+            const { [gone]: _, ...rest } = c
+            return rest
+          })
+          setMessages((m) => {
+            const { [gone]: _, ...rest } = m
+            return rest
+          })
+          if (activeRef.current === gone) setActiveId(null)
+          break
+        }
         case 'deleted': {
           const peerId = e.sender_id === me.id ? e.recipient_id : e.sender_id
           const wipe = (x: ChatMessage): ChatMessage =>
@@ -270,10 +293,10 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   handleRef.current = handleEvent
 
   useEffect(() => {
-    const rt = new Realtime(session.token, (e) => void handleRef.current(e), setConn)
+    const rt = new Realtime(session.token, (e) => void handleRef.current(e), setConn, onLogout)
     rtRef.current = rt
     return () => rt.close()
-  }, [session.token])
+  }, [session.token, rtEpoch, onLogout])
 
   // ---- actions ----
   const openChat = useCallback(
@@ -445,7 +468,7 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   const activePeer = activeId ? peers[activeId] : undefined
 
   return (
-    <div className={`app ${activeId || view === 'security' ? 'has-active' : ''}`}>
+    <div className={`app ${activeId || view !== 'chat' ? 'has-active' : ''}`}>
       <Sidebar
         me={me}
         conn={conn}
@@ -461,9 +484,23 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
           setActiveId(null)
           setView('security')
         }}
+        settingsActive={view === 'settings'}
+        onOpenSettings={() => {
+          setActiveId(null)
+          setView('settings')
+        }}
       />
       {view === 'security' ? (
         <SecurityPane onBack={() => setView('chat')} />
+      ) : view === 'settings' ? (
+        <SettingsPane
+          session={session}
+          onBack={() => setView('chat')}
+          pauseRealtime={() => rtRef.current?.close()}
+          resumeRealtime={() => setRtEpoch((n) => n + 1)}
+          onTokenChange={onTokenChange}
+          onAccountDeleted={onAccountDeleted}
+        />
       ) : (
       <ChatPane
         me={session}

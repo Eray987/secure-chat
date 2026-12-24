@@ -347,6 +347,26 @@ button.danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--
   body { overscroll-behavior: none; }
 }
 
+/* ---------- settings ---------- */
+.head-actions { display: flex; align-items: center; gap: 4px; }
+.icon-btn.settings-btn { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 8px; color: var(--ink-2); }
+.icon-btn.settings-btn:hover, .icon-btn.settings-btn.active { background: var(--surface-2); color: var(--ink); }
+.settings .pane-head svg { color: var(--seal); }
+.settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: 24px clamp(16px, 4vw, 48px) 40px; display: grid; grid-auto-rows: max-content; gap: 16px; max-width: 640px; width: 100%; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+.card h3 { font-size: 16px; font-weight: 600; margin: 0 0 6px; }
+.card > .quiet { margin: 0 0 16px; max-width: 60ch; }
+.account-card { display: flex; gap: 14px; align-items: center; }
+.account-name { font-size: 17px; font-weight: 600; }
+.success { color: var(--pine); }
+.danger-zone { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
+.danger-zone h3 { color: var(--danger); }
+button.danger-outline { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: transparent; }
+button.danger-outline:hover:not(:disabled) { background: var(--danger-soft); }
+.notice { margin: 0 0 16px; padding: 10px 12px; border-radius: 8px; background: var(--pine-soft); color: var(--pine); font-size: 14px; }
+.dialog label { display: grid; gap: 6px; font-size: 13px; font-weight: 500; color: var(--ink-2); margin: 16px 0 8px; }
+.dialog p strong { color: var(--ink); font-weight: 600; }
+
 /* ---------- dialog ---------- */
 .dialog { border: 1px solid var(--line); border-radius: 14px; padding: 24px; max-width: 440px; width: calc(100% - 32px); background: var(--surface); color: var(--ink); }
 .dialog::backdrop { background: rgb(10 15 22 / 0.45); }

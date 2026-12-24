@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type Peer, type User } from '../lib/api'
 import type { ConnectionState } from '../lib/realtime'
 import type { ConversationState } from './ChatApp'
-import { LockMark, SearchIcon, ShieldCheck } from './Icons'
+import { GearIcon, LockMark, SearchIcon, ShieldCheck } from './Icons'
 import { Avatar, shortTime } from './ui'
 import { InstallHint } from './InstallHint'
 import { snippetOf } from '../lib/content'
@@ -19,6 +19,8 @@ type Props = {
   isAdmin: boolean
   securityActive: boolean
   onOpenSecurity: () => void
+  settingsActive: boolean
+  onOpenSettings: () => void
 }
 
 const CONN_LABEL: Record<ConnectionState, string> = {
@@ -65,9 +67,20 @@ export function Sidebar(props: Props) {
           <LockMark size={24} />
           <span>Secure Chat</span>
         </div>
-        <button className="ghost small" onClick={onLogout}>
-          Sign out
-        </button>
+        <div className="head-actions">
+          <button
+            className={`icon-btn settings-btn ${props.settingsActive ? 'active' : ''}`}
+            onClick={props.onOpenSettings}
+            aria-label="Settings"
+            aria-current={props.settingsActive}
+            title="Settings"
+          >
+            <GearIcon />
+          </button>
+          <button className="ghost small" onClick={onLogout}>
+            Sign out
+          </button>
+        </div>
       </header>
 
       <div className="me-row">

@@ -7,7 +7,7 @@ import { LockMark } from './Icons'
 type Mode = 'login' | 'register'
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/
 
-export function AuthScreen({ onAuthenticated }: { onAuthenticated: (s: Session) => Promise<void> }) {
+export function AuthScreen({ onAuthenticated, notice }: { onAuthenticated: (s: Session) => Promise<void>; notice?: string }) {
   const [mode, setMode] = useState<Mode>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -76,6 +76,7 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated: (s: Session) 
       </section>
 
       <section className="auth-panel">
+        {notice && <p className="notice">{notice}</p>}
         <div className="tabs" role="tablist" aria-label="Account">
           <button role="tab" aria-selected={mode === 'login'} onClick={() => switchMode('login')}>
             Sign in

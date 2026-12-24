@@ -53,7 +53,7 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, opts: { keepSessionOn401?: boolean } = {}): Promise<T> {
   const headers: Record<string, string> = {}
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
@@ -68,7 +68,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
-    if (res.status === 401 && token) onUnauthorized?.()
+    if (res.status === 401 && token && !opts.keepSessionOn401) onUnauthorized?.()
     const detail = data?.detail
     const message = Array.isArray(detail) ? 'Some fields are not valid.' : typeof detail === 'string' ? detail : `Request failed (${res.status})`
     throw new ApiError(res.status, message)
@@ -99,6 +99,11 @@ export const api = {
     request<AuthResponse>('POST', '/api/auth/register', body),
   login: (username: string, auth_key: string) => request<AuthResponse>('POST', '/api/auth/login', { username, auth_key }),
   me: () => request<Me>('GET', '/api/auth/me'),
+  wrappedKey: () => request<{ wrapped_private_key: WrappedKey }>('GET', '/api/auth/key'),
+  // A wrong password here answers 401 too; that must not sign the user out.
+  changePassword: (body: { current_auth_key: string; new_auth_key: string; wrapped_private_key: WrappedKey }) =>
+    request<AuthResponse>('POST', '/api/auth/password', body, { keepSessionOn401: true }),
+  deleteAccount: (auth_key: string) => request<void>('POST', '/api/auth/delete', { auth_key }, { keepSessionOn401: true }),
   search: (q: string) => request<User[]>('GET', `/api/users/search?q=${encodeURIComponent(q)}`),
   user: (id: string) => request<Peer>('GET', `/api/users/${encodeURIComponent(id)}`),
   conversations: () => request<Conversation[]>('GET', '/api/conversations'),
