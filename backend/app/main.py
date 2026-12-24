@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import Settings
-from .db import Base, make_engine, make_sessionmaker
+from .db import Base, make_engine, make_sessionmaker, migrate
 from .ids import IDSConfig, IntrusionDetector
 from .realtime import ConnectionManager
 from .realtime import router as ws_router
@@ -40,6 +40,7 @@ def create_app(settings: Settings | None = None, ids_config: IDSConfig | None = 
 
     engine = make_engine(settings.database_url)
     Base.metadata.create_all(engine)
+    migrate(engine)
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = make_sessionmaker(engine)

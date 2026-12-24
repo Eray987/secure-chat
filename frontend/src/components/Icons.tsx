@@ -73,3 +73,22 @@ export const FileIcon = ({ size = 22 }: P) => (
     <path d="M14 3v5h5" />
   </svg>
 )
+
+export const ChevronIcon = ({ size = 16 }: P) => (
+  <svg {...base(size)}>
+    <path d="M6 9l6 6 6-6" />
+  </svg>
+)
+
+export const ReplyIcon = ({ size = 16 }: P) => (
+  <svg {...base(size)}>
+    <path d="M9 14L4 9l5-5" />
+    <path d="M4 9h10a6 6 0 0 1 6 6v4" />
+  </svg>
+)
+
+export const CloseIcon = ({ size = 16 }: P) => (
+  <svg {...base(size)}>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </svg>
+)

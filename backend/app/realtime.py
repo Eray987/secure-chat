@@ -13,7 +13,7 @@ from sqlalchemy import or_, select
 from starlette.concurrency import run_in_threadpool
 
 from .deps import message_out, record_event
-from .models import Message, User
+from .models import Attachment, Message, User, utcnow
 from .schemas import SendIn
 from .security import decode_token
 
@@ -157,6 +157,8 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 await manager.send_to_user(frame["to"][:36], {"type": "typing", "from": user.id})
             elif ftype == "send":
                 await _handle_send(ws, user, frame)
+            elif ftype == "delete":
+                await _handle_delete(ws, user, frame)
     except WebSocketDisconnect:
         pass
     finally:
@@ -198,3 +200,37 @@ async def _handle_send(ws: WebSocket, user: User, frame: dict) -> None:
     payload = {"type": "message", "message": stored}
     await app.state.manager.send_to_user(body.to, payload)
     await app.state.manager.send_to_user(user.id, {**payload, "client_id": client_id})
+
+
+def _delete_for_everyone(sessionmaker, user_id: str, message_id, attachment_id):
+    """Wipe the ciphertext of the user's own message. Returns (sender, recipient) or None."""
+    if not isinstance(message_id, int):
+        return None
+    with sessionmaker() as db:
+        msg = db.get(Message, message_id)
+        if msg is None or msg.sender_id != user_id:
+            return None
+        if msg.deleted_at is None:
+            msg.deleted_at = utcnow()
+            msg.iv, msg.ciphertext = "", ""
+        # The server can't see which upload a message points to (that's inside the ciphertext),
+        # so the sender's browser names it. Only the sender's own upload to this recipient goes.
+        if isinstance(attachment_id, str):
+            att = db.get(Attachment, attachment_id[:36])
+            if att is not None and att.uploader_id == user_id and att.recipient_id == msg.recipient_id:
+                db.delete(att)
+        db.commit()
+        return msg.sender_id, msg.recipient_id
+
+
+async def _handle_delete(ws: WebSocket, user: User, frame: dict) -> None:
+    result = await run_in_threadpool(
+        _delete_for_everyone, ws.app.state.sessionmaker, user.id, frame.get("id"), frame.get("attachment_id")
+    )
+    if result is None:
+        await ws.send_text(json.dumps({"type": "error", "client_id": str(frame.get("client_id", ""))[:64], "error": "cannot delete"}))
+        return
+    sender, recipient = result
+    payload = {"type": "deleted", "message_id": frame["id"], "sender_id": sender, "recipient_id": recipient}
+    await ws.app.state.manager.send_to_user(recipient, payload)
+    await ws.app.state.manager.send_to_user(sender, payload)

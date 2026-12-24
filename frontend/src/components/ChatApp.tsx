@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Peer, type WireMessage } from '../lib/api'
 import { conversationKeys, decryptMessage, encryptFile, encryptMessage, keyFingerprint, type ConversationKeys } from '../lib/crypto'
 import { encodeFileMessage, MAX_FILE_BYTES, prepareFile } from '../lib/files'
+import { encodeContent, parseContent, type ReplyRef } from '../lib/content'
 import { Realtime, type ConnectionState, type ServerEvent } from '../lib/realtime'
 import { getPin, setPin, type Session } from '../lib/session'
 import { ChatPane } from './ChatPane'
@@ -70,6 +71,7 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
 
   const decrypt = useCallback(
     async (peer: Peer, m: WireMessage): Promise<ChatMessage> => {
+      if (m.deleted) return { ...m, text: null }
       try {
         return { ...m, text: await decryptMessage(await keysFor(peer), m) }
       } catch {
@@ -175,6 +177,17 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
             return { ...prev, [e.by]: list.map((x) => (x.sender_id === me.id && !x.read_at ? { ...x, read_at: e.at } : x)) }
           })
           break
+        case 'deleted': {
+          const peerId = e.sender_id === me.id ? e.recipient_id : e.sender_id
+          const wipe = (x: ChatMessage): ChatMessage =>
+            x.id === e.message_id ? { ...x, deleted: true, text: null, iv: '', ciphertext: '' } : x
+          setMessages((prev) => (prev[peerId] ? { ...prev, [peerId]: prev[peerId].map(wipe) } : prev))
+          setConvs((c) => {
+            const conv = c[peerId]
+            return conv?.last?.id === e.message_id ? { ...c, [peerId]: { ...conv, last: wipe(conv.last) } } : c
+          })
+          break
+        }
         case 'presence':
           if (peersRef.current[e.user_id]) rememberPeer({ ...peersRef.current[e.user_id], online: e.online })
           break
@@ -221,9 +234,10 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   )
 
   const send = useCallback(
-    async (text: string, toPeerId?: string) => {
+    async (body: string, toPeerId?: string, reply?: ReplyRef) => {
       const peerId = toPeerId ?? activeRef.current
       if (!peerId) return
+      const text = encodeContent(body, reply)
       const peer = await peerById(peerId)
       const keys = await keysFor(peer)
       const { iv, ciphertext, repeatTag } = await encryptMessage(keys, me.id, peer.id, text)
@@ -253,7 +267,7 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
 
   /** Encrypt a file in the browser, upload the ciphertext, then send its key in an encrypted message. */
   const sendFile = useCallback(
-    async (file: File) => {
+    async (file: File, reply?: ReplyRef) => {
       const peerId = activeRef.current
       if (!peerId) return
       const prepared = await prepareFile(file)
@@ -264,9 +278,28 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
       await send(
         encodeFileMessage({ id, name: prepared.name, mime: prepared.mime, size: prepared.data.byteLength, key, iv, w: prepared.w, h: prepared.h }),
         peerId,
+        reply,
       )
     },
     [send],
+  )
+
+  const deleteMessage = useCallback(
+    async (m: ChatMessage, mode: 'everyone' | 'me') => {
+      const peerId = m.sender_id === me.id ? m.recipient_id : m.sender_id
+      if (mode === 'everyone') {
+        const file = parseContent(m.text).file
+        rtRef.current?.send({ type: 'delete', id: m.id, attachment_id: file?.id })
+        return
+      }
+      await api.hideMessage(m.id)
+      setMessages((prev) => {
+        const rest = (prev[peerId] ?? []).filter((x) => x.id !== m.id)
+        setConvs((c) => (c[peerId]?.last?.id === m.id ? { ...c, [peerId]: { ...c[peerId], last: rest[rest.length - 1] } } : c))
+        return { ...prev, [peerId]: rest }
+      })
+    },
+    [me.id],
   )
 
   const lastTypingSent = useRef(0)
@@ -341,8 +374,9 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
         blockReason={blockReason}
         keyChanged={!!(activeId && keyChanged[activeId])}
         verified={!!(activeId && verified[activeId])}
-        onSend={(t) => send(t)}
+        onSend={(t, reply) => send(t, undefined, reply)}
         onSendFile={sendFile}
+        onDelete={deleteMessage}
         onTyping={notifyTyping}
         onBack={() => setActiveId(null)}
         onAcceptKey={acceptNewKey}

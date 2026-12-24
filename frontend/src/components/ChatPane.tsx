@@ -3,9 +3,11 @@ import type { Peer } from '../lib/api'
 import type { ConnectionState } from '../lib/realtime'
 import type { Session } from '../lib/session'
 import type { ChatMessage } from './ChatApp'
-import { BackIcon, CheckIcon, LockIcon, PaperclipIcon, SendIcon, ShieldCheck } from './Icons'
+import { BackIcon, CheckIcon, CloseIcon, LockIcon, PaperclipIcon, ReplyIcon, SendIcon, ShieldCheck } from './Icons'
 import { Attachment } from './Attachment'
-import { parseFileMessage } from '../lib/files'
+import { parseContent, snippetOf, type ReplyRef } from '../lib/content'
+import { MessageActions } from './MessageActions'
+import { DeleteDialog } from './DeleteDialog'
 import { SafetyDialog } from './SafetyDialog'
 import { Avatar, clockTime, dayLabel } from './ui'
 
@@ -21,8 +23,9 @@ type Props = {
   blockReason: string
   keyChanged: boolean
   verified: boolean
-  onSend: (text: string) => Promise<void>
-  onSendFile: (file: File) => Promise<void>
+  onSend: (text: string, reply?: ReplyRef) => Promise<void>
+  onSendFile: (file: File, reply?: ReplyRef) => Promise<void>
+  onDelete: (m: ChatMessage, mode: 'everyone' | 'me') => Promise<void>
   onTyping: () => void
   onBack: () => void
   onAcceptKey: (peerId: string) => void
@@ -39,6 +42,27 @@ export function ChatPane(props: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [upload, setUpload] = useState<{ busy: boolean; error: string }>({ busy: false, error: '' })
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
+  const [deleting, setDeleting] = useState<ChatMessage | null>(null)
+
+  function startReply(m: ChatMessage) {
+    setReplyTo(m)
+    inputRef.current?.focus()
+  }
+
+  function replyRef(): ReplyRef | undefined {
+    return replyTo ? { id: replyTo.id, from: replyTo.sender_id, snippet: snippetOf(replyTo.text) } : undefined
+  }
+
+  // Jump to the quoted message and flash it.
+  function jumpTo(id: number) {
+    const el = document.getElementById(`msg-${id}`)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el.classList.remove('flash')
+    void el.offsetWidth
+    el.classList.add('flash')
+  }
 
   // When a photo finishes loading, stay pinned to the bottom if we already were.
   function keepPinned() {
@@ -62,6 +86,7 @@ export function ChatPane(props: Props) {
   useEffect(() => {
     setDraft('')
     setUpload({ busy: false, error: '' })
+    setReplyTo(null)
     setServerView(false)
     inputRef.current?.focus()
   }, [peer?.id])
@@ -95,14 +120,18 @@ export function ChatPane(props: Props) {
     const text = draft.trim()
     if (!text || !canSend || text.length > MAX_LEN) return
     setDraft('')
-    await props.onSend(text)
+    const reply = replyRef()
+    setReplyTo(null)
+    await props.onSend(text, reply)
   }
 
   async function pickFile(file: File | undefined) {
     if (!file || !canSend) return
     setUpload({ busy: true, error: '' })
     try {
-      await props.onSendFile(file)
+      const reply = replyRef()
+      await props.onSendFile(file, reply)
+      setReplyTo(null)
       setUpload({ busy: false, error: '' })
     } catch (e) {
       setUpload({ busy: false, error: e instanceof Error ? e.message : 'The file couldn’t be sent.' })
@@ -112,6 +141,10 @@ export function ChatPane(props: Props) {
   }
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Escape' && replyTo) {
+      setReplyTo(null)
+      return
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       void submit()
@@ -187,27 +220,48 @@ export function ChatPane(props: Props) {
         {messages?.map((m, i) => {
           const mine = m.sender_id === me.user.id
           const showDay = i === 0 || dayLabel(messages[i - 1].created_at) !== dayLabel(m.created_at)
+          const content = m.deleted ? null : parseContent(m.text)
+          const quoted = content?.reply
+          const original = quoted ? messages.find((x) => x.id === quoted.id) : undefined
+          const canAct = m.id > 0 && !m.deleted && !serverView
           return (
             <Fragment key={m.clientId ?? m.id}>
               {showDay && <div className="day">{dayLabel(m.created_at)}</div>}
-              <div className={`msg ${mine ? 'mine' : 'theirs'} ${m.failed ? 'failed' : ''}`}>
+              <div id={`msg-${m.id}`} className={`msg ${mine ? 'mine' : 'theirs'} ${m.failed ? 'failed' : ''} ${m.deleted ? 'deleted' : ''}`}>
                 <div className="bubble">
+                  {canAct && <MessageActions onReply={() => startReply(m)} onDelete={() => setDeleting(m)} />}
                   {serverView ? (
-                    <code className="cipher">
-                      <span className="cipher-label">iv</span> {m.iv}
-                      {'\n'}
-                      <span className="cipher-label">ct</span> {m.ciphertext}
-                    </code>
+                    m.deleted ? (
+                      <em className="undecryptable">Deleted: the server no longer stores anything for this message.</em>
+                    ) : (
+                      <code className="cipher">
+                        <span className="cipher-label">iv</span> {m.iv}
+                        {'\n'}
+                        <span className="cipher-label">ct</span> {m.ciphertext}
+                      </code>
+                    )
+                  ) : m.deleted ? (
+                    <em className="deleted-note">{mine ? 'You deleted this message' : 'This message was deleted'}</em>
                   ) : m.text === null ? (
                     <em className="undecryptable">This message can’t be decrypted with the current keys.</em>
-                  ) : parseFileMessage(m.text) ? (
-                    <Attachment meta={parseFileMessage(m.text)!} onLoad={keepPinned} />
                   ) : (
-                    <span className="text">{m.text}</span>
+                    <>
+                      {quoted && (
+                        <button type="button" className="quote" onClick={() => jumpTo(quoted.id)}>
+                          <span className="quote-from">{quoted.from === me.user.id ? 'You' : peer.username}</span>
+                          <span className="quote-text">{original?.deleted ? 'Deleted message' : quoted.snippet}</span>
+                        </button>
+                      )}
+                      {content?.file ? (
+                        <Attachment meta={content.file} onLoad={keepPinned} />
+                      ) : (
+                        <span className="text">{content?.text}</span>
+                      )}
+                    </>
                   )}
                   <span className="meta">
                     {clockTime(m.created_at)}
-                    {mine && !m.failed && (m.pending ? <span className="sending">sending</span> : <span className={m.read_at ? 'ticks read' : 'ticks'} aria-label={m.read_at ? 'Read' : 'Delivered'}><CheckIcon double={!!m.read_at} /></span>)}
+                    {mine && !m.failed && !m.deleted && (m.pending ? <span className="sending">sending</span> : <span className={m.read_at ? 'ticks read' : 'ticks'} aria-label={m.read_at ? 'Read' : 'Delivered'}><CheckIcon double={!!m.read_at} /></span>)}
                   </span>
                 </div>
                 {m.failed && <div className="failed-note">Not sent: {m.failed}</div>}
@@ -220,6 +274,18 @@ export function ChatPane(props: Props) {
       {(upload.busy || upload.error) && (
         <div className={`upload-status ${upload.error ? 'error' : ''}`} role="status">
           {upload.error || 'Encrypting and uploading…'}
+        </div>
+      )}
+      {replyTo && (
+        <div className="reply-bar">
+          <ReplyIcon />
+          <div className="reply-bar-body">
+            <span className="quote-from">Replying to {replyTo.sender_id === me.user.id ? 'yourself' : peer.username}</span>
+            <span className="quote-text">{snippetOf(replyTo.text)}</span>
+          </div>
+          <button className="icon-btn close" aria-label="Cancel reply" onClick={() => setReplyTo(null)}>
+            <CloseIcon />
+          </button>
         </div>
       )}
       <form
@@ -263,6 +329,13 @@ export function ChatPane(props: Props) {
         </button>
       </form>
 
+      {deleting && (
+        <DeleteDialog
+          mine={deleting.sender_id === me.user.id}
+          onChoose={(mode) => void props.onDelete(deleting, mode)}
+          onClose={() => setDeleting(null)}
+        />
+      )}
       {safetyOpen && (
         <SafetyDialog
           me={me}

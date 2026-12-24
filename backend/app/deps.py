@@ -60,4 +60,7 @@ def peer_out(user: User, online: bool) -> PeerOut:
 
 
 def message_out(m: Message) -> MessageOut:
+    if m.deleted_at is not None:
+        return MessageOut(id=m.id, sender_id=m.sender_id, recipient_id=m.recipient_id, iv="", ciphertext="",
+                          created_at=m.created_at, read_at=m.read_at, deleted=True)
     return MessageOut.model_validate(m, from_attributes=True)

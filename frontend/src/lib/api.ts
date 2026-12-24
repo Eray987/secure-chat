@@ -10,6 +10,7 @@ export type WireMessage = {
   ciphertext: string
   created_at: string
   read_at: string | null
+  deleted?: boolean
 }
 export type Conversation = { peer: Peer; last_message: WireMessage; unread: number }
 export type Me = User & { is_admin: boolean }
@@ -107,5 +108,6 @@ export const api = {
   uploadAttachment: async (to: string, data: ArrayBuffer) =>
     (await (await binary('POST', `/api/attachments?to=${encodeURIComponent(to)}`, data)).json()) as { id: string; size: number },
   downloadAttachment: async (id: string) => (await binary('GET', `/api/attachments/${encodeURIComponent(id)}`)).arrayBuffer(),
+  hideMessage: (id: number) => request<void>('POST', `/api/messages/${id}/hide`),
   markRead: (peerId: string) => request<void>('POST', `/api/messages/${encodeURIComponent(peerId)}/read`),
 }

@@ -5,7 +5,7 @@ import type { ConversationState } from './ChatApp'
 import { LockMark, SearchIcon, ShieldCheck } from './Icons'
 import { Avatar, shortTime } from './ui'
 import { InstallHint } from './InstallHint'
-import { describe, parseFileMessage } from '../lib/files'
+import { snippetOf } from '../lib/content'
 
 type Props = {
   me: User
@@ -137,12 +137,11 @@ export function Sidebar(props: Props) {
                         ? 'typing…'
                         : !last
                           ? 'No messages yet'
-                          : last.text === null
-                            ? 'Message can’t be decrypted'
-                            : `${last.sender_id === me.id ? 'You: ' : ''}${(() => {
-                                const f = parseFileMessage(last.text)
-                                return f ? describe(f) : last.text
-                              })()}`}
+                          : last.deleted
+                            ? 'Message deleted'
+                            : last.text === null
+                              ? 'Message can’t be decrypted'
+                              : `${last.sender_id === me.id ? 'You: ' : ''}${snippetOf(last.text)}`}
                     </span>
                     {unread > 0 && (
                       <span className="badge" aria-label={`${unread} unread`}>

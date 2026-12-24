@@ -116,6 +116,7 @@ class MessageOut(BaseModel):
     ciphertext: str
     created_at: datetime
     read_at: datetime | None = None
+    deleted: bool = False
 
     @field_validator("created_at", "read_at")
     @classmethod

@@ -19,6 +19,7 @@ The **Server view** toggle swaps every message for exactly what the database hol
 ## Features
 
 - One-to-one chat in real time over WebSockets, with read receipts, typing and presence
+- Reply to a message, delete for everyone or just for yourself (like WhatsApp)
 - Encrypted photos and files (up to 8 MB): photos are resized and stripped of EXIF/GPS data in the browser before encryption
 - End-to-end encryption: ECDH P-256 key agreement, HKDF, AES-256-GCM
 - Passwords never leave the browser; the server only sees a derived authentication key
@@ -52,7 +53,8 @@ sequenceDiagram
 3. **Conversation keys.** Both participants compute the same shared secret with ECDH and derive two keys from it with HKDF: an AES-256-GCM key for messages and an HMAC key for spam detection. The sender→recipient direction is bound as additional authenticated data.
 4. **Spam detection without reading messages.** Each message carries an HMAC "repeat tag" of its normalized text. The server can see that the same tag repeats, but without the HMAC key it cannot work out what the message says, not even for short words like "ok".
 5. **Files.** Each file gets its own random AES-256-GCM key. The browser uploads only the encrypted bytes; the key, IV, file name and type travel inside an end-to-end encrypted message. The server stores an opaque blob and its size, and serves it only to the sender and the recipient.
-6. **Verifying keys.** Each contact's key fingerprint is pinned on first use; if it ever changes, the app warns you and pauses sending. Comparing the 30-digit safety code in person confirms that nobody, the server included, has substituted a key.
+6. **Replies and deletion.** Which message you reply to, and the quoted snippet, are inside the encrypted message, so the server can't see who replied to what. *Delete for everyone* wipes the ciphertext (and the file, for a photo) from the database and leaves only a "deleted" marker; *delete for me* hides a message on all of your devices while the other person keeps it.
+7. **Verifying keys.** Each contact's key fingerprint is pinned on first use; if it ever changes, the app warns you and pauses sending. Comparing the 30-digit safety code in person confirms that nobody, the server included, has substituted a key.
 
 ## Intrusion detection
 
@@ -73,6 +75,10 @@ Rules are keyed by the authenticated user id, so renaming yourself does not rese
 Accounts listed in `ADMIN_USERNAMES` get a **Security dashboard** entry in the sidebar. It refreshes every 5 seconds and shows who is blocked right now and for how long, locked usernames and IPs, and the event log with filters. It never shows message content, because the server doesn't have it. The API behind it is `GET /api/admin/overview` and `GET /api/admin/events`, and both return 403 for everyone else.
 
 Register the account first and only then add its username to `ADMIN_USERNAMES`; otherwise someone else could register that name.
+
+### Database housekeeping on startup
+
+New tables are created automatically, columns added in later versions are added to existing tables, and on PostgreSQL every table gets row-level security switched on. That last step matters on Supabase, which otherwise exposes tables through its own REST API; the app itself connects as the tables' owner, so RLS doesn't restrict it.
 
 ## Security model and limits
 

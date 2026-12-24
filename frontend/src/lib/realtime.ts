@@ -8,6 +8,7 @@ export type ServerEvent =
   | { type: 'read'; by: string; at: string }
   | { type: 'presence'; user_id: string; online: boolean }
   | { type: 'typing'; from: string }
+  | { type: 'deleted'; message_id: number; sender_id: string; recipient_id: string }
   | { type: 'pong' }
 
 export type ConnectionState = 'connecting' | 'online' | 'offline'

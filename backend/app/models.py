@@ -42,11 +42,23 @@ class Message(Base):
     ciphertext: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # "Delete for everyone": the ciphertext is wiped and only this marker stays.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_messages_pair", "sender_id", "recipient_id", "id"),
         Index("ix_messages_recipient_unread", "recipient_id", "read_at"),
     )
+
+
+class HiddenMessage(Base):
+    """'Delete for me': the message stays for the other person but disappears from this user's
+    view on every device."""
+
+    __tablename__ = "hidden_messages"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True)
 
 
 class SecurityEvent(Base):
