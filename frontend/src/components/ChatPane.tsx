@@ -3,7 +3,7 @@ import type { Peer } from '../lib/api'
 import type { ConnectionState } from '../lib/realtime'
 import type { Session } from '../lib/session'
 import type { ChatMessage } from './ChatApp'
-import { BackIcon, CheckIcon, CloseIcon, LockIcon, PaperclipIcon, ReplyIcon, SendIcon, ShieldCheck } from './Icons'
+import { BackIcon, CheckIcon, CloseIcon, LockIcon, PaperclipIcon, PencilIcon, ReplyIcon, SendIcon, ShieldCheck } from './Icons'
 import { Attachment } from './Attachment'
 import { parseContent, snippetOf, type ReplyRef } from '../lib/content'
 import { MessageActions } from './MessageActions'
@@ -26,6 +26,8 @@ type Props = {
   onSend: (text: string, reply?: ReplyRef) => Promise<void>
   onSendFile: (file: File, reply?: ReplyRef) => Promise<void>
   onDelete: (m: ChatMessage, mode: 'everyone' | 'me') => Promise<void>
+  onEdit: (m: ChatMessage, text: string) => Promise<void>
+  onReact: (m: ChatMessage, emoji: string) => Promise<void>
   onTyping: () => void
   onBack: () => void
   onAcceptKey: (peerId: string) => void
@@ -44,8 +46,22 @@ export function ChatPane(props: Props) {
   const [upload, setUpload] = useState<{ busy: boolean; error: string }>({ busy: false, error: '' })
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
   const [deleting, setDeleting] = useState<ChatMessage | null>(null)
+  const [editing, setEditing] = useState<ChatMessage | null>(null)
+
+  function startEdit(m: ChatMessage) {
+    setReplyTo(null)
+    setEditing(m)
+    setDraft(parseContent(m.text).text ?? '')
+    inputRef.current?.focus()
+  }
+
+  function cancelEdit() {
+    setEditing(null)
+    setDraft('')
+  }
 
   function startReply(m: ChatMessage) {
+    if (editing) cancelEdit()
     setReplyTo(m)
     inputRef.current?.focus()
   }
@@ -87,6 +103,7 @@ export function ChatPane(props: Props) {
     setDraft('')
     setUpload({ busy: false, error: '' })
     setReplyTo(null)
+    setEditing(null)
     setServerView(false)
     inputRef.current?.focus()
   }, [peer?.id])
@@ -119,6 +136,13 @@ export function ChatPane(props: Props) {
   async function submit() {
     const text = draft.trim()
     if (!text || !canSend || text.length > MAX_LEN) return
+    if (editing) {
+      const m = editing
+      setEditing(null)
+      setDraft('')
+      if (text !== (parseContent(m.text).text ?? '')) await props.onEdit(m, text)
+      return
+    }
     setDraft('')
     const reply = replyRef()
     setReplyTo(null)
@@ -141,8 +165,9 @@ export function ChatPane(props: Props) {
   }
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Escape' && replyTo) {
+    if (e.key === 'Escape' && (replyTo || editing)) {
       setReplyTo(null)
+      if (editing) cancelEdit()
       return
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -229,7 +254,16 @@ export function ChatPane(props: Props) {
               {showDay && <div className="day">{dayLabel(m.created_at)}</div>}
               <div id={`msg-${m.id}`} className={`msg ${mine ? 'mine' : 'theirs'} ${m.failed ? 'failed' : ''} ${m.deleted ? 'deleted' : ''}`}>
                 <div className="bubble">
-                  {canAct && <MessageActions onReply={() => startReply(m)} onDelete={() => setDeleting(m)} />}
+                  {canAct && (
+                    <MessageActions
+                      myReaction={m.rx?.[me.user.id]}
+                      canEdit={mine && !content?.file && m.text !== null}
+                      onReact={(e) => void props.onReact(m, e)}
+                      onReply={() => startReply(m)}
+                      onEdit={() => startEdit(m)}
+                      onDelete={() => setDeleting(m)}
+                    />
+                  )}
                   {serverView ? (
                     m.deleted ? (
                       <em className="undecryptable">Deleted: the server no longer stores anything for this message.</em>
@@ -260,10 +294,37 @@ export function ChatPane(props: Props) {
                     </>
                   )}
                   <span className="meta">
+                    {m.edited_at && !m.deleted && <span className="edited">edited</span>}
                     {clockTime(m.created_at)}
                     {mine && !m.failed && !m.deleted && (m.pending ? <span className="sending">sending</span> : <span className={m.read_at ? 'ticks read' : 'ticks'} aria-label={m.read_at ? 'Read' : 'Delivered'}><CheckIcon double={!!m.read_at} /></span>)}
                   </span>
                 </div>
+                {!serverView && m.rx && Object.keys(m.rx).length > 0 && (
+                  <div className="reactions">
+                    {Object.entries(
+                      Object.entries(m.rx).reduce<Record<string, string[]>>((acc, [uid, emoji]) => {
+                        ;(acc[emoji] ??= []).push(uid)
+                        return acc
+                      }, {}),
+                    ).map(([emoji, users]) => {
+                      const minePick = users.includes(me.user.id)
+                      const who = users.map((u) => (u === me.user.id ? 'You' : peer.username)).join(' and ')
+                      return (
+                        <button
+                          key={emoji}
+                          type="button"
+                          className={`reaction ${minePick ? 'mine' : ''}`}
+                          aria-label={`${emoji} by ${who}${minePick ? ', tap to remove' : ''}`}
+                          title={who}
+                          onClick={() => minePick && void props.onReact(m, emoji)}
+                        >
+                          {emoji}
+                          {users.length > 1 && <span className="reaction-count">{users.length}</span>}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
                 {m.failed && <div className="failed-note">Not sent: {m.failed}</div>}
               </div>
             </Fragment>
@@ -274,6 +335,18 @@ export function ChatPane(props: Props) {
       {(upload.busy || upload.error) && (
         <div className={`upload-status ${upload.error ? 'error' : ''}`} role="status">
           {upload.error || 'Encrypting and uploading…'}
+        </div>
+      )}
+      {editing && (
+        <div className="reply-bar editing">
+          <PencilIcon />
+          <div className="reply-bar-body">
+            <span className="quote-from">Editing message</span>
+            <span className="quote-text">{snippetOf(editing.text)}</span>
+          </div>
+          <button className="icon-btn close" aria-label="Cancel editing" onClick={cancelEdit}>
+            <CloseIcon />
+          </button>
         </div>
       )}
       {replyTo && (
@@ -324,8 +397,8 @@ export function ChatPane(props: Props) {
           }}
           onKeyDown={onKey}
         />
-        <button className="send" type="submit" aria-label="Send" disabled={!draft.trim() || !canSend}>
-          <SendIcon />
+        <button className="send" type="submit" aria-label={editing ? 'Save edit' : 'Send'} disabled={!draft.trim() || !canSend}>
+          {editing ? <CheckIcon size={18} /> : <SendIcon />}
         </button>
       </form>
 

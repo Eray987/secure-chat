@@ -1,10 +1,32 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronIcon } from './Icons'
 
-/** Small "⌄" button on a bubble that opens Reply / Delete. */
-export function MessageActions({ onReply, onDelete }: { onReply: () => void; onDelete: () => void }) {
+export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
+
+type Props = {
+  myReaction?: string
+  canEdit: boolean
+  onReact: (emoji: string) => void
+  onReply: () => void
+  onEdit: () => void
+  onDelete: () => void
+}
+
+/** Small "⌄" button on a bubble: quick reactions, then Reply / Edit / Delete. */
+export function MessageActions({ myReaction, canEdit, onReact, onReply, onEdit, onDelete }: Props) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [shift, setShift] = useState(0)
+
+  // Keep the menu on screen: nudge it sideways if it would spill past either edge.
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current) return setShift(0)
+    const r = menuRef.current.getBoundingClientRect()
+    const margin = 8
+    if (r.left < margin) setShift(margin - r.left)
+    else if (r.right > window.innerWidth - margin) setShift(window.innerWidth - margin - r.right)
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -20,17 +42,40 @@ export function MessageActions({ onReply, onDelete }: { onReply: () => void; onD
     }
   }, [open])
 
+  const pick = (fn: () => void) => () => {
+    setOpen(false)
+    fn()
+  }
+
   return (
     <div className={`msg-actions ${open ? 'open' : ''}`} ref={ref}>
       <button className="msg-actions-btn" aria-label="Message options" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <ChevronIcon />
       </button>
       {open && (
-        <div className="msg-menu" role="menu">
-          <button role="menuitem" onClick={() => (setOpen(false), onReply())}>
+        <div className="msg-menu" role="menu" ref={menuRef} style={{ transform: shift ? `translateX(${shift}px)` : undefined }}>
+          <div className="react-row" role="group" aria-label="React">
+            {QUICK_REACTIONS.map((e) => (
+              <button
+                key={e}
+                role="menuitem"
+                className={myReaction === e ? 'picked' : ''}
+                aria-label={myReaction === e ? `Remove ${e} reaction` : `React with ${e}`}
+                onClick={pick(() => onReact(e))}
+              >
+                {e}
+              </button>
+            ))}
+          </div>
+          <button role="menuitem" onClick={pick(onReply)}>
             Reply
           </button>
-          <button role="menuitem" className="danger" onClick={() => (setOpen(false), onDelete())}>
+          {canEdit && (
+            <button role="menuitem" onClick={pick(onEdit)}>
+              Edit
+            </button>
+          )}
+          <button role="menuitem" className="danger" onClick={pick(onDelete)}>
             Delete
           </button>
         </div>

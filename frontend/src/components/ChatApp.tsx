@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Peer, type WireMessage } from '../lib/api'
-import { conversationKeys, decryptMessage, encryptFile, encryptMessage, keyFingerprint, type ConversationKeys } from '../lib/crypto'
+import {
+  conversationKeys,
+  decryptMessage,
+  decryptReaction,
+  encryptFile,
+  encryptMessage,
+  encryptReaction,
+  keyFingerprint,
+  type ConversationKeys,
+} from '../lib/crypto'
 import { encodeFileMessage, MAX_FILE_BYTES, prepareFile } from '../lib/files'
 import { encodeContent, parseContent, type ReplyRef } from '../lib/content'
 import { Realtime, type ConnectionState, type ServerEvent } from '../lib/realtime'
@@ -11,6 +20,7 @@ import { Sidebar } from './Sidebar'
 
 export type ChatMessage = WireMessage & {
   text: string | null // null = could not decrypt
+  rx?: Record<string, string> // user id -> emoji, decrypted
   pending?: boolean
   clientId?: string
   failed?: string
@@ -38,6 +48,8 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
 
   const keysRef = useRef(new Map<string, { fp: string; keys: ConversationKeys }>())
   const peersRef = useRef(peers)
+  const messagesRef = useRef(messages)
+  messagesRef.current = messages
   const activeRef = useRef(activeId)
   const rtRef = useRef<Realtime | null>(null)
   const typingTimers = useRef(new Map<string, number>())
@@ -72,10 +84,19 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   const decrypt = useCallback(
     async (peer: Peer, m: WireMessage): Promise<ChatMessage> => {
       if (m.deleted) return { ...m, text: null }
+      const keys = await keysFor(peer)
+      const rx: Record<string, string> = {}
+      for (const r of m.reactions ?? []) {
+        try {
+          rx[r.user_id] = await decryptReaction(keys, m.id, r.user_id, r.iv, r.ciphertext)
+        } catch {
+          /* unreadable reaction: skip it */
+        }
+      }
       try {
-        return { ...m, text: await decryptMessage(await keysFor(peer), m) }
+        return { ...m, text: await decryptMessage(keys, m), rx }
       } catch {
-        return { ...m, text: null }
+        return { ...m, text: null, rx }
       }
     },
     [keysFor],
@@ -177,10 +198,50 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
             return { ...prev, [e.by]: list.map((x) => (x.sender_id === me.id && !x.read_at ? { ...x, read_at: e.at } : x)) }
           })
           break
+        case 'edited': {
+          const m = e.message
+          const peerId = m.sender_id === me.id ? m.recipient_id : m.sender_id
+          const peer = await peerById(peerId)
+          const fresh = await decrypt(peer, m)
+          const merge = (x: ChatMessage): ChatMessage => (x.id === m.id ? { ...fresh, rx: x.rx } : x)
+          setMessages((prev) => (prev[peerId] ? { ...prev, [peerId]: prev[peerId].map(merge) } : prev))
+          setConvs((c) => {
+            const conv = c[peerId]
+            return conv?.last?.id === m.id ? { ...c, [peerId]: { ...conv, last: merge(conv.last) } } : c
+          })
+          break
+        }
+        case 'reaction': {
+          let emoji: string | null = null
+          let peerId: string | null = null
+          for (const [pid, list] of Object.entries(messagesRef.current)) {
+            if (list.some((x) => x.id === e.message_id)) peerId = pid
+          }
+          if (!peerId) break // conversation not open; it loads with history later
+          if (e.iv && e.ciphertext) {
+            try {
+              emoji = await decryptReaction(await keysFor(await peerById(peerId)), e.message_id, e.user_id, e.iv, e.ciphertext)
+            } catch {
+              break
+            }
+          }
+          const pid = peerId
+          setMessages((prev) => ({
+            ...prev,
+            [pid]: prev[pid].map((x) => {
+              if (x.id !== e.message_id) return x
+              const rx = { ...(x.rx ?? {}) }
+              if (emoji) rx[e.user_id] = emoji
+              else delete rx[e.user_id]
+              return { ...x, rx }
+            }),
+          }))
+          break
+        }
         case 'deleted': {
           const peerId = e.sender_id === me.id ? e.recipient_id : e.sender_id
           const wipe = (x: ChatMessage): ChatMessage =>
-            x.id === e.message_id ? { ...x, deleted: true, text: null, iv: '', ciphertext: '' } : x
+            x.id === e.message_id ? { ...x, deleted: true, text: null, iv: '', ciphertext: '', rx: {} } : x
           setMessages((prev) => (prev[peerId] ? { ...prev, [peerId]: prev[peerId].map(wipe) } : prev))
           setConvs((c) => {
             const conv = c[peerId]
@@ -284,6 +345,46 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
     [send],
   )
 
+  const editMessage = useCallback(
+    async (m: ChatMessage, newBody: string) => {
+      const peerId = m.recipient_id
+      const peer = await peerById(peerId)
+      const text = encodeContent(newBody, parseContent(m.text).reply)
+      const { iv, ciphertext } = await encryptMessage(await keysFor(peer), me.id, peerId, text)
+      setMessages((prev) => ({
+        ...prev,
+        [peerId]: (prev[peerId] ?? []).map((x) => (x.id === m.id ? { ...x, text, iv, ciphertext, edited_at: new Date().toISOString() } : x)),
+      }))
+      rtRef.current?.send({ type: 'edit', id: m.id, iv, ciphertext })
+    },
+    [keysFor, me.id, peerById],
+  )
+
+  const react = useCallback(
+    async (m: ChatMessage, emoji: string) => {
+      const peerId = m.sender_id === me.id ? m.recipient_id : m.sender_id
+      const removing = m.rx?.[me.id] === emoji
+      setMessages((prev) => ({
+        ...prev,
+        [peerId]: (prev[peerId] ?? []).map((x) => {
+          if (x.id !== m.id) return x
+          const rx = { ...(x.rx ?? {}) }
+          if (removing) delete rx[me.id]
+          else rx[me.id] = emoji
+          return { ...x, rx }
+        }),
+      }))
+      if (removing) {
+        rtRef.current?.send({ type: 'react', message_id: m.id, remove: true })
+        return
+      }
+      const keys = await keysFor(await peerById(peerId))
+      const { iv, ciphertext } = await encryptReaction(keys, m.id, me.id, emoji)
+      rtRef.current?.send({ type: 'react', message_id: m.id, iv, ciphertext })
+    },
+    [keysFor, me.id, peerById],
+  )
+
   const deleteMessage = useCallback(
     async (m: ChatMessage, mode: 'everyone' | 'me') => {
       const peerId = m.sender_id === me.id ? m.recipient_id : m.sender_id
@@ -377,6 +478,8 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
         onSend={(t, reply) => send(t, undefined, reply)}
         onSendFile={sendFile}
         onDelete={deleteMessage}
+        onEdit={editMessage}
+        onReact={react}
         onTyping={notifyTyping}
         onBack={() => setActiveId(null)}
         onAcceptKey={acceptNewKey}

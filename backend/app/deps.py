@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .models import Message, SecurityEvent, User
-from .schemas import MessageOut, PeerOut
+from .schemas import MessageOut, PeerOut, ReactionOut
 from .security import decode_token
 
 log = logging.getLogger("securechat")
@@ -59,8 +59,10 @@ def peer_out(user: User, online: bool) -> PeerOut:
     return PeerOut(id=user.id, username=user.username, public_key=json.loads(user.public_key), online=online)
 
 
-def message_out(m: Message) -> MessageOut:
+def message_out(m: Message, reactions=()) -> MessageOut:
     if m.deleted_at is not None:
         return MessageOut(id=m.id, sender_id=m.sender_id, recipient_id=m.recipient_id, iv="", ciphertext="",
                           created_at=m.created_at, read_at=m.read_at, deleted=True)
-    return MessageOut.model_validate(m, from_attributes=True)
+    out = MessageOut.model_validate(m, from_attributes=True)
+    out.reactions = [ReactionOut(user_id=r.user_id, iv=r.iv, ciphertext=r.ciphertext) for r in reactions]
+    return out

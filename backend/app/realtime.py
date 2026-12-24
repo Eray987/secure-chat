@@ -13,8 +13,8 @@ from sqlalchemy import or_, select
 from starlette.concurrency import run_in_threadpool
 
 from .deps import message_out, record_event
-from .models import Attachment, Message, User, utcnow
-from .schemas import SendIn
+from .models import Attachment, Message, Reaction, User, utcnow
+from .schemas import EditIn, ReactIn, SendIn
 from .security import decode_token
 
 log = logging.getLogger("securechat")
@@ -159,6 +159,10 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 await _handle_send(ws, user, frame)
             elif ftype == "delete":
                 await _handle_delete(ws, user, frame)
+            elif ftype == "edit":
+                await _handle_edit(ws, user, frame)
+            elif ftype == "react":
+                await _handle_react(ws, user, frame)
     except WebSocketDisconnect:
         pass
     finally:
@@ -213,6 +217,8 @@ def _delete_for_everyone(sessionmaker, user_id: str, message_id, attachment_id):
         if msg.deleted_at is None:
             msg.deleted_at = utcnow()
             msg.iv, msg.ciphertext = "", ""
+            for rx in db.scalars(select(Reaction).where(Reaction.message_id == msg.id)):
+                db.delete(rx)
         # The server can't see which upload a message points to (that's inside the ciphertext),
         # so the sender's browser names it. Only the sender's own upload to this recipient goes.
         if isinstance(attachment_id, str):
@@ -234,3 +240,75 @@ async def _handle_delete(ws: WebSocket, user: User, frame: dict) -> None:
     payload = {"type": "deleted", "message_id": frame["id"], "sender_id": sender, "recipient_id": recipient}
     await ws.app.state.manager.send_to_user(recipient, payload)
     await ws.app.state.manager.send_to_user(sender, payload)
+
+
+async def _send_error(ws: WebSocket, frame: dict, error: str) -> None:
+    await ws.send_text(json.dumps({"type": "error", "client_id": str(frame.get("client_id", ""))[:64], "error": error}))
+
+
+def _apply_edit(sessionmaker, user_id: str, body: EditIn):
+    with sessionmaker() as db:
+        msg = db.get(Message, body.id)
+        if msg is None or msg.sender_id != user_id or msg.deleted_at is not None:
+            return None
+        msg.iv, msg.ciphertext, msg.edited_at = body.iv, body.ciphertext, utcnow()
+        db.commit()
+        return message_out(msg).model_dump(mode="json")
+
+
+async def _handle_edit(ws: WebSocket, user: User, frame: dict) -> None:
+    try:
+        body = EditIn.model_validate(frame)
+    except ValidationError:
+        return await _send_error(ws, frame, "invalid edit")
+    # Edits count towards the flood limit, so editing can't be used to spam.
+    verdict = ws.app.state.ids.check_message(user.id, None)
+    if not verdict.allowed:
+        await ws.send_text(json.dumps({"type": "blocked", "client_id": body.client_id or "", "kind": verdict.kind,
+                                       "reason": verdict.reason, "blocked_until": verdict.blocked_until}))
+        return
+    stored = await run_in_threadpool(_apply_edit, ws.app.state.sessionmaker, user.id, body)
+    if stored is None:
+        return await _send_error(ws, frame, "cannot edit")
+    payload = {"type": "edited", "message": stored}
+    await ws.app.state.manager.send_to_user(stored["recipient_id"], payload)
+    await ws.app.state.manager.send_to_user(user.id, payload)
+
+
+def _apply_reaction(sessionmaker, user_id: str, body: ReactIn):
+    with sessionmaker() as db:
+        msg = db.get(Message, body.message_id)
+        if msg is None or msg.deleted_at is not None or user_id not in (msg.sender_id, msg.recipient_id):
+            return None
+        existing = db.get(Reaction, (msg.id, user_id))
+        if body.remove:
+            if existing is not None:
+                db.delete(existing)
+        else:
+            if not body.iv or not body.ciphertext:
+                return None
+            if existing is None:
+                db.add(Reaction(message_id=msg.id, user_id=user_id, iv=body.iv, ciphertext=body.ciphertext))
+            else:
+                existing.iv, existing.ciphertext, existing.created_at = body.iv, body.ciphertext, utcnow()
+        db.commit()
+        return msg.sender_id, msg.recipient_id
+
+
+async def _handle_react(ws: WebSocket, user: User, frame: dict) -> None:
+    try:
+        body = ReactIn.model_validate(frame)
+    except ValidationError:
+        return await _send_error(ws, frame, "invalid reaction")
+    verdict = ws.app.state.ids.check_message(user.id, None)
+    if not verdict.allowed:
+        return
+    result = await run_in_threadpool(_apply_reaction, ws.app.state.sessionmaker, user.id, body)
+    if result is None:
+        return await _send_error(ws, frame, "cannot react")
+    payload = {
+        "type": "reaction", "message_id": body.message_id, "user_id": user.id,
+        "iv": None if body.remove else body.iv, "ciphertext": None if body.remove else body.ciphertext,
+    }
+    for uid in set(result):
+        await ws.app.state.manager.send_to_user(uid, payload)

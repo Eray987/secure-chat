@@ -108,6 +108,12 @@ class AuthOut(BaseModel):
     wrapped_private_key: dict
 
 
+class ReactionOut(BaseModel):
+    user_id: str
+    iv: str
+    ciphertext: str
+
+
 class MessageOut(BaseModel):
     id: int
     sender_id: str
@@ -117,8 +123,10 @@ class MessageOut(BaseModel):
     created_at: datetime
     read_at: datetime | None = None
     deleted: bool = False
+    edited_at: datetime | None = None
+    reactions: list[ReactionOut] = []
 
-    @field_validator("created_at", "read_at")
+    @field_validator("created_at", "read_at", "edited_at")
     @classmethod
     def _utc(cls, v: datetime | None) -> datetime | None:
         # SQLite drops tzinfo; always emit explicit UTC so browsers don't read it as local time.
@@ -197,3 +205,44 @@ class AdminOverviewOut(BaseModel):
 class AttachmentOut(BaseModel):
     id: str
     size: int
+
+
+class EditIn(BaseModel):
+    """WebSocket 'edit' frame: the sender's re-encrypted text."""
+
+    type: str
+    id: int
+    iv: str
+    ciphertext: str
+    client_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("iv")
+    @classmethod
+    def _iv(cls, v: str) -> str:
+        return _check_b64(v, min_bytes=12, max_bytes=12)
+
+    @field_validator("ciphertext")
+    @classmethod
+    def _ct(cls, v: str) -> str:
+        return _check_b64(v, min_bytes=17, max_bytes=16 * 1024)
+
+
+class ReactIn(BaseModel):
+    """WebSocket 'react' frame. An encrypted emoji, or remove=true to take the reaction back."""
+
+    type: str
+    message_id: int
+    iv: str | None = None
+    ciphertext: str | None = None
+    remove: bool = False
+
+    @field_validator("iv")
+    @classmethod
+    def _iv(cls, v: str | None) -> str | None:
+        return None if v is None else _check_b64(v, min_bytes=12, max_bytes=12)
+
+    @field_validator("ciphertext")
+    @classmethod
+    def _ct(cls, v: str | None) -> str | None:
+        # An emoji is at most a few dozen bytes, plus the 16-byte GCM tag.
+        return None if v is None else _check_b64(v, min_bytes=17, max_bytes=80)

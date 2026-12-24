@@ -26,7 +26,7 @@ def make_engine(url: str) -> Engine:
 # Columns added after the first release. create_all() makes new tables but never alters
 # existing ones, so a database created by an older version gets these added on startup.
 _ADDED_COLUMNS = {
-    "messages": {"deleted_at": "TIMESTAMP WITH TIME ZONE"},
+    "messages": {"deleted_at": "TIMESTAMP WITH TIME ZONE", "edited_at": "TIMESTAMP WITH TIME ZONE"},
 }
 
 

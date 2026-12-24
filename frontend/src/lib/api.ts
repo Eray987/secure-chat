@@ -11,6 +11,8 @@ export type WireMessage = {
   created_at: string
   read_at: string | null
   deleted?: boolean
+  edited_at?: string | null
+  reactions?: { user_id: string; iv: string; ciphertext: string }[]
 }
 export type Conversation = { peer: Peer; last_message: WireMessage; unread: number }
 export type Me = User & { is_admin: boolean }

@@ -19,7 +19,7 @@ The **Server view** toggle swaps every message for exactly what the database hol
 ## Features
 
 - One-to-one chat in real time over WebSockets, with read receipts, typing and presence
-- Reply to a message, delete for everyone or just for yourself (like WhatsApp)
+- Reply, edit, react with emoji, delete for everyone or just for yourself (like WhatsApp)
 - Encrypted photos and files (up to 8 MB): photos are resized and stripped of EXIF/GPS data in the browser before encryption
 - End-to-end encryption: ECDH P-256 key agreement, HKDF, AES-256-GCM
 - Passwords never leave the browser; the server only sees a derived authentication key
@@ -54,7 +54,8 @@ sequenceDiagram
 4. **Spam detection without reading messages.** Each message carries an HMAC "repeat tag" of its normalized text. The server can see that the same tag repeats, but without the HMAC key it cannot work out what the message says, not even for short words like "ok".
 5. **Files.** Each file gets its own random AES-256-GCM key. The browser uploads only the encrypted bytes; the key, IV, file name and type travel inside an end-to-end encrypted message. The server stores an opaque blob and its size, and serves it only to the sender and the recipient.
 6. **Replies and deletion.** Which message you reply to, and the quoted snippet, are inside the encrypted message, so the server can't see who replied to what. *Delete for everyone* wipes the ciphertext (and the file, for a photo) from the database and leaves only a "deleted" marker; *delete for me* hides a message on all of your devices while the other person keeps it.
-7. **Verifying keys.** Each contact's key fingerprint is pinned on first use; if it ever changes, the app warns you and pauses sending. Comparing the 30-digit safety code in person confirms that nobody, the server included, has substituted a key.
+7. **Edits and reactions.** An edit is re-encrypted in the browser and replaces the old ciphertext. Reactions are encrypted with the conversation key too (bound to the message and the person reacting), so the server knows that someone reacted, but not with which emoji.
+8. **Verifying keys.** Each contact's key fingerprint is pinned on first use; if it ever changes, the app warns you and pauses sending. Comparing the 30-digit safety code in person confirms that nobody, the server included, has substituted a key.
 
 ## Intrusion detection
 

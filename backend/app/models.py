@@ -44,11 +44,25 @@ class Message(Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # "Delete for everyone": the ciphertext is wiped and only this marker stays.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_messages_pair", "sender_id", "recipient_id", "id"),
         Index("ix_messages_recipient_unread", "recipient_id", "read_at"),
     )
+
+
+class Reaction(Base):
+    """One reaction per person per message. The emoji itself is encrypted with the
+    conversation key, so the server knows that someone reacted, not with what."""
+
+    __tablename__ = "reactions"
+
+    message_id: Mapped[int] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    iv: Mapped[str] = mapped_column(String(32))
+    ciphertext: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class HiddenMessage(Base):

@@ -157,3 +157,21 @@ export async function decryptFile(ciphertext: ArrayBuffer, keyB64: string, ivB64
   const key = await subtle.importKey('raw', fromB64(keyB64), 'AES-GCM', false, ['decrypt'])
   return subtle.decrypt({ name: 'AES-GCM', iv: fromB64(ivB64) }, key, ciphertext)
 }
+
+/** Reactions are encrypted too: the server learns that someone reacted, not with which emoji. */
+const reactionAad = (messageId: number, reactorId: string) => enc.encode(`react|${messageId}|${reactorId}`)
+
+export async function encryptReaction(keys: ConversationKeys, messageId: number, reactorId: string, emoji: string) {
+  const iv = randomBytes(12)
+  const ct = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: reactionAad(messageId, reactorId) }, keys.aes, enc.encode(emoji))
+  return { iv: toB64(iv), ciphertext: toB64(ct) }
+}
+
+export async function decryptReaction(keys: ConversationKeys, messageId: number, reactorId: string, iv: string, ciphertext: string) {
+  const pt = await subtle.decrypt(
+    { name: 'AES-GCM', iv: fromB64(iv), additionalData: reactionAad(messageId, reactorId) },
+    keys.aes,
+    fromB64(ciphertext),
+  )
+  return dec.decode(pt)
+}

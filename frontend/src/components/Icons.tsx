@@ -92,3 +92,10 @@ export const CloseIcon = ({ size = 16 }: P) => (
     <path d="M6 6l12 12M18 6L6 18" />
   </svg>
 )
+
+export const PencilIcon = ({ size = 16 }: P) => (
+  <svg {...base(size)}>
+    <path d="M4 20h4L19 9l-4-4L4 16z" />
+    <path d="M13.5 6.5l4 4" />
+  </svg>
+)

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import get_current_user, message_out, peer_out
-from ..models import HiddenMessage, Message, User, utcnow
+from ..models import HiddenMessage, Message, Reaction, User, utcnow
 from ..schemas import ConversationOut, MessageOut
 
 router = APIRouter(prefix="/api", tags=["messages"])
@@ -74,7 +74,11 @@ def history(
         stmt = stmt.where(Message.id < before_id)
     msgs = list(db.scalars(stmt.order_by(Message.id.desc()).limit(limit)))
     msgs.reverse()
-    return [message_out(m) for m in msgs]
+    by_message: dict[int, list[Reaction]] = {}
+    if msgs:
+        for rx in db.scalars(select(Reaction).where(Reaction.message_id.in_([m.id for m in msgs])).order_by(Reaction.created_at)):
+            by_message.setdefault(rx.message_id, []).append(rx)
+    return [message_out(m, by_message.get(m.id, ())) for m in msgs]
 
 
 @router.post("/messages/{peer_id}/read", status_code=204)
