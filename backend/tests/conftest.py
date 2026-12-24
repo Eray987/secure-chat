@@ -38,6 +38,7 @@ def app(tmp_path):
         database_url=_url(pg_url) if pg_url else f"sqlite:///{tmp_path / 'test.db'}",
         secret_key="test-secret-key-that-is-long-enough-for-hs256",
         static_dir=tmp_path / "no-frontend",
+        admin_usernames=frozenset({"admin"}),
     )
     return create_app(settings, IDSConfig(login_max_failures=3))
 

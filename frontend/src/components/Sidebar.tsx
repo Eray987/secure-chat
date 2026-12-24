@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type Peer, type User } from '../lib/api'
 import type { ConnectionState } from '../lib/realtime'
 import type { ConversationState } from './ChatApp'
-import { LockMark, SearchIcon } from './Icons'
+import { LockMark, SearchIcon, ShieldCheck } from './Icons'
 import { Avatar, shortTime } from './ui'
 
 type Props = {
@@ -14,6 +14,9 @@ type Props = {
   loadError: string
   onOpen: (peerId: string) => void
   onLogout: () => void
+  isAdmin: boolean
+  securityActive: boolean
+  onOpenSecurity: () => void
 }
 
 const CONN_LABEL: Record<ConnectionState, string> = {
@@ -22,7 +25,8 @@ const CONN_LABEL: Record<ConnectionState, string> = {
   offline: 'Offline, reconnecting…',
 }
 
-export function Sidebar({ me, conn, conversations, activeId, typing, loadError, onOpen, onLogout }: Props) {
+export function Sidebar(props: Props) {
+  const { me, conn, conversations, activeId, typing, loadError, onOpen, onLogout } = props
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<User[] | null>(null)
   const [searchError, setSearchError] = useState('')
@@ -71,6 +75,17 @@ export function Sidebar({ me, conn, conversations, activeId, typing, loadError, 
           <div className={`conn conn-${conn}`}>{CONN_LABEL[conn]}</div>
         </div>
       </div>
+
+      {props.isAdmin && (
+        <button
+          className={`security-link ${props.securityActive ? 'active' : ''}`}
+          onClick={props.onOpenSecurity}
+          aria-current={props.securityActive}
+        >
+          <ShieldCheck />
+          Security dashboard
+        </button>
+      )}
 
       <div className="search">
         <SearchIcon />

@@ -34,6 +34,9 @@ class ConnectionManager:
     def is_online(self, user_id: str) -> bool:
         return bool(self._sockets.get(user_id))
 
+    def online_count(self) -> int:
+        return len(self._sockets)
+
     def count(self, user_id: str) -> int:
         return len(self._sockets.get(user_id, ()))
 
@@ -178,7 +181,8 @@ async def _handle_send(ws: WebSocket, user: User, frame: dict) -> None:
         if verdict.new_block:
             await run_in_threadpool(
                 _log_event, app.state.sessionmaker, kind=verdict.kind, user_id=user.id, username=user.username,
-                detail=f"{verdict.reason}; blocked until {verdict.blocked_until:.0f}",
+                ip=ws.client.host if ws.client else None,
+                detail=f"{verdict.reason}; paused {int(verdict.duration)}s (block #{verdict.level} in 24h)",
             )
         await ws.send_text(json.dumps({
             "type": "blocked", "client_id": client_id, "kind": verdict.kind,

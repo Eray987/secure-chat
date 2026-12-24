@@ -2,6 +2,8 @@
 
 An end-to-end encrypted web messenger. Messages are encrypted in the browser with keys the server never has, so the server stores and relays only ciphertext. A built-in intrusion detection system pauses spammers and locks out password guessing.
 
+**Live demo:** https://securechat-awk3.onrender.com (free instance: the first load after a while can take ~30 s)
+
 **Stack:** FastAPI · WebSockets · SQLAlchemy (PostgreSQL / SQLite) · React 19 + TypeScript · Web Crypto API · Docker
 
 ![Chat](docs/screenshots/02_chat.png)
@@ -21,7 +23,8 @@ The **Server view** toggle swaps every message for exactly what the database hol
 - Passwords never leave the browser; the server only sees a derived authentication key
 - Log in from any browser: your private key is stored server-side in a form only your password can unlock
 - Safety codes and key pinning to detect a swapped key (man-in-the-middle)
-- Intrusion detection: message flooding, repeated-message spam, login brute force, with escalating blocks and an audit table
+- Intrusion detection: message flooding, repeated-message spam, login brute force, with escalating blocks
+- Security dashboard for admins: live blocks, login locks and a filterable event log
 - Responsive layout, light and dark themes
 - Tested backend (pytest), CI on GitHub Actions, one-command deploy to Render
 
@@ -57,7 +60,15 @@ sequenceDiagram
 | Escalation | each new block within 24 h | Pause doubles: 30 s, 60 s, 120 s… (max 15 min) |
 | Login brute force | 5 failures per username in 15 min, or 30 per IP | Login locked for 5 min |
 
-Rules are keyed by the authenticated user id, so renaming yourself does not reset a block. Every block is written to the `security_events` table. Thresholds live in `IDSConfig` in [`backend/app/ids.py`](backend/app/ids.py).
+Rules are keyed by the authenticated user id, so renaming yourself does not reset a block. Every block and every failed login is written to the `security_events` table. Thresholds live in `IDSConfig` in [`backend/app/ids.py`](backend/app/ids.py).
+
+### Security dashboard
+
+![Security dashboard](docs/screenshots/08_security.png)
+
+Accounts listed in `ADMIN_USERNAMES` get a **Security dashboard** entry in the sidebar. It refreshes every 5 seconds and shows who is blocked right now and for how long, locked usernames and IPs, and the event log with filters. It never shows message content, because the server doesn't have it. The API behind it is `GET /api/admin/overview` and `GET /api/admin/events`, and both return 403 for everyone else.
+
+Register the account first and only then add its username to `ADMIN_USERNAMES`; otherwise someone else could register that name.
 
 ## Security model and limits
 
@@ -101,7 +112,7 @@ cd backend && pytest -q
 TEST_DATABASE_URL=postgresql://user@localhost/securechat_test pytest -q
 ```
 
-The suite covers registration and login, brute-force lockout, that messages reach only the sender and recipient, spam blocking and security headers.
+The suite covers registration and login, brute-force lockout, that messages reach only the sender and recipient, spam blocking, admin-only access to the dashboard API and security headers.
 
 ## Deploy to Render (free)
 
@@ -119,7 +130,7 @@ backend/
     main.py         app factory, security headers, serves the built frontend
     realtime.py     WebSocket endpoint and connection manager
     ids.py          intrusion detection
-    routers/        auth, users, messages
+    routers/        auth, users, messages, admin
     models.py       users, messages (ciphertext only), security events
   tests/
 frontend/

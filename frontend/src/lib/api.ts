@@ -12,6 +12,24 @@ export type WireMessage = {
   read_at: string | null
 }
 export type Conversation = { peer: Peer; last_message: WireMessage; unread: number }
+export type Me = User & { is_admin: boolean }
+export type SecurityEvent = {
+  id: number
+  kind: 'flood' | 'repeat' | 'brute_force' | 'login_failed' | string
+  user_id: string | null
+  username: string | null
+  ip: string | null
+  detail: string
+  created_at: string
+}
+export type AdminOverview = {
+  users: number
+  messages: number
+  online: number
+  events_24h: Record<string, number>
+  active_blocks: { user_id: string; username: string | null; kind: string; reason: string; blocked_until: number; level: number }[]
+  login_locks: { target: string; type: 'username' | 'ip'; locked_until: number }[]
+}
 export type AuthResponse = { token: string; user: User; public_key: PublicJwk; wrapped_private_key: WrappedKey }
 
 export class ApiError extends Error {
@@ -59,11 +77,14 @@ export const api = {
   register: (body: { username: string; auth_key: string; public_key: PublicJwk; wrapped_private_key: WrappedKey }) =>
     request<AuthResponse>('POST', '/api/auth/register', body),
   login: (username: string, auth_key: string) => request<AuthResponse>('POST', '/api/auth/login', { username, auth_key }),
-  me: () => request<User>('GET', '/api/auth/me'),
+  me: () => request<Me>('GET', '/api/auth/me'),
   search: (q: string) => request<User[]>('GET', `/api/users/search?q=${encodeURIComponent(q)}`),
   user: (id: string) => request<Peer>('GET', `/api/users/${encodeURIComponent(id)}`),
   conversations: () => request<Conversation[]>('GET', '/api/conversations'),
   history: (peerId: string, beforeId?: number) =>
     request<WireMessage[]>('GET', `/api/messages/${encodeURIComponent(peerId)}${beforeId ? `?before_id=${beforeId}` : ''}`),
+  adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
+  adminEvents: (kind?: string) =>
+    request<SecurityEvent[]>('GET', `/api/admin/events${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`),
   markRead: (peerId: string) => request<void>('POST', `/api/messages/${encodeURIComponent(peerId)}/read`),
 }

@@ -92,6 +92,10 @@ class UserOut(BaseModel):
     username: str
 
 
+class MeOut(UserOut):
+    is_admin: bool = False
+
+
 class PeerOut(UserOut):
     public_key: dict
     online: bool = False
@@ -117,7 +121,9 @@ class MessageOut(BaseModel):
     @classmethod
     def _utc(cls, v: datetime | None) -> datetime | None:
         # SQLite drops tzinfo; always emit explicit UTC so browsers don't read it as local time.
-        return v.replace(tzinfo=timezone.utc) if v is not None and v.tzinfo is None else v
+        if v is None:
+            return None
+        return v.replace(tzinfo=timezone.utc) if v.tzinfo is None else v.astimezone(timezone.utc)
 
 
 class ConversationOut(BaseModel):
@@ -146,3 +152,42 @@ class SendIn(BaseModel):
     def _ct(cls, v: str) -> str:
         # 16 KiB of ciphertext is plenty for chat text.
         return _check_b64(v, min_bytes=17, max_bytes=16 * 1024)
+
+
+class SecurityEventOut(BaseModel):
+    id: int
+    kind: str
+    user_id: str | None
+    username: str | None
+    ip: str | None
+    detail: str
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def _utc(cls, v: datetime) -> datetime:
+        return v.replace(tzinfo=timezone.utc) if v.tzinfo is None else v.astimezone(timezone.utc)
+
+
+class ActiveBlockOut(BaseModel):
+    user_id: str
+    username: str | None
+    kind: str
+    reason: str
+    blocked_until: float
+    level: int
+
+
+class LoginLockOut(BaseModel):
+    target: str
+    type: str
+    locked_until: float
+
+
+class AdminOverviewOut(BaseModel):
+    users: int
+    messages: int
+    online: int
+    events_24h: dict[str, int]
+    active_blocks: list[ActiveBlockOut]
+    login_locks: list[LoginLockOut]

@@ -32,6 +32,16 @@ def get_current_user(
     return user
 
 
+def is_admin(request: Request, user: User) -> bool:
+    return user.username in request.app.state.settings.admin_usernames
+
+
+def require_admin(request: Request, user: User = Depends(get_current_user)) -> User:
+    if not is_admin(request, user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins only")
+    return user
+
+
 def client_ip(request: Request) -> str:
     # Behind a reverse proxy, uvicorn's --proxy-headers sets request.client from
     # X-Forwarded-For for trusted proxies only. Reading the header ourselves would let

@@ -14,7 +14,7 @@ from .db import Base, make_engine, make_sessionmaker
 from .ids import IDSConfig, IntrusionDetector
 from .realtime import ConnectionManager
 from .realtime import router as ws_router
-from .routers import auth, messages, users
+from .routers import admin, auth, messages, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -69,6 +69,7 @@ def create_app(settings: Settings | None = None, ids_config: IDSConfig | None = 
     app.include_router(auth.router)
     app.include_router(users.router)
     app.include_router(messages.router)
+    app.include_router(admin.router)
     app.include_router(ws_router)
 
     _mount_frontend(app, settings)

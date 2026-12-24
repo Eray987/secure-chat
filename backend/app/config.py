@@ -30,6 +30,9 @@ class Settings:
     token_ttl_minutes: int = 720
     cors_origins: list[str] = field(default_factory=list)
     static_dir: Path = _DEFAULT_STATIC
+    # Usernames allowed to open the security dashboard. Register the account first,
+    # then add it here, so nobody else can claim the name.
+    admin_usernames: frozenset[str] = frozenset()
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -48,4 +51,7 @@ class Settings:
             token_ttl_minutes=int(os.getenv("TOKEN_TTL_MINUTES", "720")),
             cors_origins=origins,
             static_dir=Path(os.getenv("STATIC_DIR", str(_DEFAULT_STATIC))),
+            admin_usernames=frozenset(
+                u.strip().lower() for u in os.getenv("ADMIN_USERNAMES", "").split(",") if u.strip()
+            ),
         )

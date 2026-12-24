@@ -4,6 +4,7 @@ import { conversationKeys, decryptMessage, encryptMessage, keyFingerprint, type 
 import { Realtime, type ConnectionState, type ServerEvent } from '../lib/realtime'
 import { getPin, setPin, type Session } from '../lib/session'
 import { ChatPane } from './ChatPane'
+import { SecurityPane } from './SecurityPane'
 import { Sidebar } from './Sidebar'
 
 export type ChatMessage = WireMessage & {
@@ -30,6 +31,8 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   const [keyChanged, setKeyChanged] = useState<Record<string, boolean>>({})
   const [verified, setVerified] = useState<Record<string, boolean>>({})
   const [loadError, setLoadError] = useState('')
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [view, setView] = useState<'chat' | 'security'>('chat')
 
   const keysRef = useRef(new Map<string, { fp: string; keys: ConversationKeys }>())
   const peersRef = useRef(peers)
@@ -87,6 +90,13 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   )
 
   // ---- initial load ----
+  useEffect(() => {
+    api
+      .me()
+      .then((m) => setIsAdmin(m.is_admin))
+      .catch(() => {})
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     api
@@ -193,6 +203,7 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   // ---- actions ----
   const openChat = useCallback(
     async (peerId: string) => {
+      setView('chat')
       setActiveId(peerId)
       const peer = await peerById(peerId)
       setConvs((c) => (c[peerId] ? { ...c, [peerId]: { ...c[peerId], unread: 0 } } : { ...c, [peerId]: { unread: 0, updatedAt: Date.now() } }))
@@ -281,7 +292,7 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   const activePeer = activeId ? peers[activeId] : undefined
 
   return (
-    <div className={`app ${activeId ? 'has-active' : ''}`}>
+    <div className={`app ${activeId || view === 'security' ? 'has-active' : ''}`}>
       <Sidebar
         me={me}
         conn={conn}
@@ -291,7 +302,16 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
         loadError={loadError}
         onOpen={openChat}
         onLogout={onLogout}
+        isAdmin={isAdmin}
+        securityActive={view === 'security'}
+        onOpenSecurity={() => {
+          setActiveId(null)
+          setView('security')
+        }}
       />
+      {view === 'security' ? (
+        <SecurityPane onBack={() => setView('chat')} />
+      ) : (
       <ChatPane
         me={session}
         peer={activePeer}
@@ -308,6 +328,7 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
         onAcceptKey={acceptNewKey}
         onSetVerified={setPeerVerified}
       />
+      )}
     </div>
   )
 }

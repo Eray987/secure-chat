@@ -36,6 +36,8 @@ class Verdict:
     reason: str = ""
     blocked_until: float = 0.0
     new_block: bool = False  # True when this call created the block (log it once)
+    duration: float = 0.0
+    level: int = 0
 
 
 @dataclass
@@ -98,7 +100,7 @@ class IntrusionDetector:
         st.block_kind, st.block_reason = kind, reason
         st.last_block_at = now
         st.times.clear()
-        return Verdict(False, kind, reason, st.blocked_until, new_block=True)
+        return Verdict(False, kind, reason, st.blocked_until, new_block=True, duration=duration, level=st.block_level)
 
     def blocked_until(self, user_id: str) -> float:
         with self._lock:
