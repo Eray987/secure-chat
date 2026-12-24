@@ -55,3 +55,15 @@ def test_login_lock_and_reset():
     assert ids.login_locked_until("bob", "2.2.2.2") > 0
     clock.t += 61
     assert ids.login_locked_until("bob", "2.2.2.2") == 0
+
+
+def test_block_keeps_original_reason():
+    ids, clock = make(rate_limit_messages=2, rate_limit_window=5)
+    ids.check_message("u", "a")
+    ids.check_message("u", "b")
+    first = ids.check_message("u", "c")
+    assert first.kind == "flood"
+    again = ids.check_message("u", "d")
+    assert not again.allowed and again.kind == "flood" and not again.new_block
+    assert again.reason == first.reason
+    assert ids.active_blocks()[0]["kind"] == "flood"

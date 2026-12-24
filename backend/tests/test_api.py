@@ -134,9 +134,11 @@ def test_repeat_spam_blocks_sender(client, app):
         a.send_json(send_frame(bob["user"]["id"], tag="same-tag", cid="5"))
         blocked = a.receive_json()
         assert blocked["type"] == "blocked" and blocked["kind"] == "repeat"
-        # Still blocked for a different message
+        # Still blocked for a different message, and the original reason is kept
         a.send_json(send_frame(bob["user"]["id"], tag="other", cid="6"))
-        assert a.receive_json()["kind"] == "blocked"
+        still = a.receive_json()
+        assert still["type"] == "blocked" and still["kind"] == "repeat"
+        assert still["reason"] == "Same message sent repeatedly"
     finally:
         ctx.__exit__(None, None, None)
     with app.state.sessionmaker() as db:

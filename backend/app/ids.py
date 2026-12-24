@@ -44,6 +44,8 @@ class _UserState:
     last_tag: str = ""
     repeat_count: int = 0
     blocked_until: float = 0.0
+    block_kind: str = ""
+    block_reason: str = ""
     block_level: int = 0
     last_block_at: float = 0.0
 
@@ -66,7 +68,8 @@ class IntrusionDetector:
             st = self._users.setdefault(user_id, _UserState())
 
             if now < st.blocked_until:
-                return Verdict(False, "blocked", "You are temporarily blocked", st.blocked_until)
+                # Keep reporting why the block started, not a generic "you are blocked".
+                return Verdict(False, st.block_kind, st.block_reason, st.blocked_until)
 
             st.times.append(now)
             while st.times and now - st.times[0] > cfg.rate_limit_window:
@@ -92,6 +95,7 @@ class IntrusionDetector:
         st.block_level += 1
         duration = min(cfg.base_block_seconds * 2 ** (st.block_level - 1), cfg.max_block_seconds)
         st.blocked_until = now + duration
+        st.block_kind, st.block_reason = kind, reason
         st.last_block_at = now
         st.times.clear()
         return Verdict(False, kind, reason, st.blocked_until, new_block=True)
@@ -100,6 +104,24 @@ class IntrusionDetector:
         with self._lock:
             st = self._users.get(user_id)
             return st.blocked_until if st and st.blocked_until > self._clock() else 0.0
+
+    def active_blocks(self) -> list[dict]:
+        """Users blocked right now, for the admin view."""
+        now = self._clock()
+        with self._lock:
+            return [
+                {"user_id": uid, "kind": st.block_kind, "reason": st.block_reason,
+                 "blocked_until": st.blocked_until, "level": st.block_level}
+                for uid, st in self._users.items() if st.blocked_until > now
+            ]
+
+    def active_login_locks(self) -> list[dict]:
+        now = self._clock()
+        with self._lock:
+            return [
+                {"target": key.split(":", 1)[1], "type": "username" if key.startswith("u:") else "ip", "locked_until": until}
+                for key, until in self._login_locked.items() if until > now
+            ]
 
     # ---------- login brute force ----------
 
