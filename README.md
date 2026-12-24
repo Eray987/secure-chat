@@ -25,6 +25,7 @@ The **Server view** toggle swaps every message for exactly what the database hol
 - Safety codes and key pinning to detect a swapped key (man-in-the-middle)
 - Intrusion detection: message flooding, repeated-message spam, login brute force, with escalating blocks
 - Security dashboard for admins: live blocks, login locks and a filterable event log
+- Installable app (PWA): add it to your phone's home screen and it opens full screen like a native app
 - Responsive layout, light and dark themes
 - Tested backend (pytest), CI on GitHub Actions, one-command deploy to Render
 
@@ -82,6 +83,13 @@ Known limits, stated plainly:
 - **No forward secrecy.** One long-term key pair per user. A leaked private key and password would expose past messages. The Signal protocol's Double Ratchet solves this and is the natural next step.
 - **Forgotten password = lost messages**, because the password is what unlocks the key.
 - **Single server process.** Live connections and intrusion-detection counters are in memory; scaling out would need Redis pub/sub and a shared store.
+
+## Install on your phone
+
+- **Android / Chrome / Edge:** open the demo and tap **Install** in the sidebar (or *Install app* in the browser menu).
+- **iPhone / iPad:** open the demo in Safari, tap **Share**, then **Add to Home Screen**.
+
+The service worker ([`frontend/public/sw.js`](frontend/public/sw.js)) caches only the app shell and its hashed assets, so the app opens instantly; API calls and the WebSocket are never cached, so messages and keys always come from the server.
 
 ## Run locally
 

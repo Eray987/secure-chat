@@ -154,3 +154,26 @@ def test_security_headers(client):
 def test_db_health(client):
     register(client, "alice")
     assert client.get("/api/health/db").json() == {"status": "ok", "database": "ok", "users": 1}
+
+
+def test_serves_pwa_files_with_right_headers(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import create_app
+
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>x</title>")
+    (dist / "manifest.webmanifest").write_text("{}")
+    (dist / "sw.js").write_text("self.addEventListener('fetch', () => {})")
+    (dist / "assets" / "app-abc123.js").write_text("console.log(1)")
+    app = create_app(Settings(env="test", database_url=f"sqlite:///{tmp_path / 'x.db'}", secret_key="k" * 40, static_dir=dist))
+    with TestClient(app) as c:
+        man = c.get("/manifest.webmanifest")
+        assert man.headers["content-type"].startswith("application/manifest+json")
+        sw = c.get("/sw.js")
+        assert "javascript" in sw.headers["content-type"] and sw.headers["cache-control"] == "no-cache"
+        assert "immutable" in c.get("/assets/app-abc123.js").headers["cache-control"]
+        assert c.get("/some/deep/link").text.startswith("<!doctype html>")
+        assert "cache-control" not in {k.lower() for k in c.get("/api/health").headers}

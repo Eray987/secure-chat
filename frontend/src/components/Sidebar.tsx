@@ -4,6 +4,7 @@ import type { ConnectionState } from '../lib/realtime'
 import type { ConversationState } from './ChatApp'
 import { LockMark, SearchIcon, ShieldCheck } from './Icons'
 import { Avatar, shortTime } from './ui'
+import { InstallHint } from './InstallHint'
 
 type Props = {
   me: User
@@ -151,6 +152,7 @@ export function Sidebar(props: Props) {
           ))}
         </ul>
       )}
+      <InstallHint />
     </aside>
   )
 }

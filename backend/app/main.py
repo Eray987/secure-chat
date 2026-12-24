@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import mimetypes
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +16,8 @@ from .ids import IDSConfig, IntrusionDetector
 from .realtime import ConnectionManager
 from .realtime import router as ws_router
 from .routers import admin, auth, messages, users
+
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -60,6 +63,13 @@ def create_app(settings: Settings | None = None, ids_config: IDSConfig | None = 
         response.headers.setdefault("X-Frame-Options", "DENY")
         if is_prod:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        path = request.url.path
+        if path.startswith("/assets/"):
+            # Vite puts a content hash in every asset name, so these never change.
+            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+        elif not path.startswith(("/api/", "/ws")):
+            # index.html, sw.js and the manifest must be revalidated so deploys reach users.
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     @app.get("/api/health", tags=["meta"])
