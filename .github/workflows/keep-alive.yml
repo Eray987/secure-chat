@@ -1,0 +1,22 @@
+# Free hosting sleeps when idle: Render stops the web service and Supabase pauses
+# a database with no activity for 7 days. This wakes both every 3 days.
+name: Keep demo alive
+on:
+  schedule:
+    - cron: "17 6 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake the app and touch the database
+        env:
+          APP_URL: ${{ vars.APP_URL || 'https://securechat-awk3.onrender.com' }}
+        run: |
+          # The first request can take ~30-60 s while Render starts the service.
+          for attempt in 1 2 3 4 5; do
+            if curl -fsS --max-time 90 "$APP_URL/api/health/db"; then exit 0; fi
+            echo "attempt $attempt failed, retrying in 20 s"; sleep 20
+          done
+          exit 1

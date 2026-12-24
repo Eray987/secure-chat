@@ -117,10 +117,11 @@ The suite covers registration and login, brute-force lockout, that messages reac
 ## Deploy to Render (free)
 
 1. Fork or push this repo to GitHub.
-2. On [Render](https://render.com): **New → Blueprint** and select the repo. [`render.yaml`](render.yaml) creates the web service, a PostgreSQL database and a random `SECRET_KEY`.
-3. Wait for the build, then open the `*.onrender.com` URL. HTTPS and WSS are handled by Render.
+2. Create a free PostgreSQL database (for example on [Supabase](https://supabase.com) or [Neon](https://neon.tech)) and copy its connection string.
+3. On [Render](https://render.com): **New → Blueprint** and select the repo. [`render.yaml`](render.yaml) creates the web service with a random `SECRET_KEY`; paste the connection string into `DATABASE_URL` when asked.
+4. Wait for the build, then open the `*.onrender.com` URL. HTTPS and WSS are handled by Render.
 
-Free Render instances sleep when idle (the first request takes ~30 s) and free databases expire after 30 days.
+Free Render instances sleep when idle, so the first request can take ~30 s. Render's own free Postgres is deleted after 30 days, which is why the database lives elsewhere. The [keep-alive workflow](.github/workflows/keep-alive.yml) calls `/api/health/db` every 3 days so a free Supabase project is never paused for inactivity; set the repository variable `APP_URL` if your URL differs.
 
 ## Project structure
 

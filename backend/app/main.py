@@ -66,6 +66,18 @@ def create_app(settings: Settings | None = None, ids_config: IDSConfig | None = 
     def health():
         return {"status": "ok"}
 
+    @app.get("/api/health/db", tags=["meta"])
+    def health_db():
+        # Touches the database. A scheduled GitHub Action calls this so a free
+        # hosted Postgres (e.g. Supabase) never looks idle and gets paused.
+        from sqlalchemy import func, select
+
+        from .models import User
+
+        with app.state.sessionmaker() as db:
+            users = db.scalar(select(func.count()).select_from(User)) or 0
+        return {"status": "ok", "database": "ok", "users": users}
+
     app.include_router(auth.router)
     app.include_router(users.router)
     app.include_router(messages.router)

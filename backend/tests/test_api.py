@@ -149,3 +149,8 @@ def test_security_headers(client):
     r = client.get("/api/health")
     assert "default-src 'self'" in r.headers["content-security-policy"]
     assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_db_health(client):
+    register(client, "alice")
+    assert client.get("/api/health/db").json() == {"status": "ok", "database": "ok", "users": 1}
