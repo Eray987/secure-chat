@@ -141,3 +141,19 @@ export async function safetyCode(aId: string, aKey: PublicJwk, bId: string, bKey
   }
   return groups
 }
+
+/**
+ * Files get their own random AES-256-GCM key. The encrypted bytes are uploaded on their own;
+ * the key and IV travel inside the end-to-end encrypted message that points to the upload.
+ */
+export async function encryptFile(data: ArrayBuffer) {
+  const key = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt'])
+  const iv = randomBytes(12)
+  const ciphertext = await subtle.encrypt({ name: 'AES-GCM', iv }, key, data)
+  return { ciphertext, key: toB64(await subtle.exportKey('raw', key)), iv: toB64(iv) }
+}
+
+export async function decryptFile(ciphertext: ArrayBuffer, keyB64: string, ivB64: string): Promise<ArrayBuffer> {
+  const key = await subtle.importKey('raw', fromB64(keyB64), 'AES-GCM', false, ['decrypt'])
+  return subtle.decrypt({ name: 'AES-GCM', iv: fromB64(ivB64) }, key, ciphertext)
+}

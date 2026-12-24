@@ -3,7 +3,9 @@ import type { Peer } from '../lib/api'
 import type { ConnectionState } from '../lib/realtime'
 import type { Session } from '../lib/session'
 import type { ChatMessage } from './ChatApp'
-import { BackIcon, CheckIcon, LockIcon, SendIcon, ShieldCheck } from './Icons'
+import { BackIcon, CheckIcon, LockIcon, PaperclipIcon, SendIcon, ShieldCheck } from './Icons'
+import { Attachment } from './Attachment'
+import { parseFileMessage } from '../lib/files'
 import { SafetyDialog } from './SafetyDialog'
 import { Avatar, clockTime, dayLabel } from './ui'
 
@@ -20,6 +22,7 @@ type Props = {
   keyChanged: boolean
   verified: boolean
   onSend: (text: string) => Promise<void>
+  onSendFile: (file: File) => Promise<void>
   onTyping: () => void
   onBack: () => void
   onAcceptKey: (peerId: string) => void
@@ -34,6 +37,14 @@ export function ChatPane(props: Props) {
   const [now, setNow] = useState(() => Date.now() / 1000)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [upload, setUpload] = useState<{ busy: boolean; error: string }>({ busy: false, error: '' })
+
+  // When a photo finishes loading, stay pinned to the bottom if we already were.
+  function keepPinned() {
+    const el = listRef.current
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 400) el.scrollTop = el.scrollHeight
+  }
 
   const blockedFor = Math.max(0, Math.ceil(blockedUntil - now))
   useEffect(() => {
@@ -50,6 +61,7 @@ export function ChatPane(props: Props) {
 
   useEffect(() => {
     setDraft('')
+    setUpload({ busy: false, error: '' })
     setServerView(false)
     inputRef.current?.focus()
   }, [peer?.id])
@@ -84,6 +96,19 @@ export function ChatPane(props: Props) {
     if (!text || !canSend || text.length > MAX_LEN) return
     setDraft('')
     await props.onSend(text)
+  }
+
+  async function pickFile(file: File | undefined) {
+    if (!file || !canSend) return
+    setUpload({ busy: true, error: '' })
+    try {
+      await props.onSendFile(file)
+      setUpload({ busy: false, error: '' })
+    } catch (e) {
+      setUpload({ busy: false, error: e instanceof Error ? e.message : 'The file couldn’t be sent.' })
+    } finally {
+      if (fileRef.current) fileRef.current.value = ''
+    }
   }
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -175,6 +200,8 @@ export function ChatPane(props: Props) {
                     </code>
                   ) : m.text === null ? (
                     <em className="undecryptable">This message can’t be decrypted with the current keys.</em>
+                  ) : parseFileMessage(m.text) ? (
+                    <Attachment meta={parseFileMessage(m.text)!} onLoad={keepPinned} />
                   ) : (
                     <span className="text">{m.text}</span>
                   )}
@@ -190,6 +217,11 @@ export function ChatPane(props: Props) {
         })}
       </div>
 
+      {(upload.busy || upload.error) && (
+        <div className={`upload-status ${upload.error ? 'error' : ''}`} role="status">
+          {upload.error || 'Encrypting and uploading…'}
+        </div>
+      )}
       <form
         className="composer"
         onSubmit={(e) => {
@@ -197,6 +229,21 @@ export function ChatPane(props: Props) {
           void submit()
         }}
       >
+        <input
+          ref={fileRef}
+          type="file"
+          hidden
+          onChange={(e) => void pickFile(e.target.files?.[0])}
+        />
+        <button
+          type="button"
+          className="icon-btn attach"
+          aria-label="Attach a photo or file"
+          disabled={!canSend || upload.busy}
+          onClick={() => fileRef.current?.click()}
+        >
+          <PaperclipIcon />
+        </button>
         <textarea
           ref={inputRef}
           rows={1}

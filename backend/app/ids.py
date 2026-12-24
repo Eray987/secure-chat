@@ -27,6 +27,8 @@ class IDSConfig:
     login_window: float = 15 * 60.0
     login_lock_seconds: float = 5 * 60.0
     login_max_failures_per_ip: int = 30
+    upload_limit: int = 30
+    upload_window: float = 10 * 60.0
 
 
 @dataclass
@@ -60,6 +62,8 @@ class IntrusionDetector:
         self._users: dict[str, _UserState] = {}
         self._login_fail: dict[str, deque] = {}
         self._login_locked: dict[str, float] = {}
+        self._uploads: dict[str, deque] = {}
+        self._upload_logged: dict[str, float] = {}
 
     # ---------- messages ----------
 
@@ -124,6 +128,25 @@ class IntrusionDetector:
                 {"target": key.split(":", 1)[1], "type": "username" if key.startswith("u:") else "ip", "locked_until": until}
                 for key, until in self._login_locked.items() if until > now
             ]
+
+    # ---------- uploads ----------
+
+    def check_upload(self, user_id: str) -> Verdict:
+        """Sliding-window cap on uploads. new_block is True once per window, so it's logged once."""
+        cfg = self.config
+        now = self._clock()
+        with self._lock:
+            q = self._uploads.setdefault(user_id, deque())
+            while q and now - q[0] > cfg.upload_window:
+                q.popleft()
+            if len(q) >= cfg.upload_limit:
+                retry = q[0] + cfg.upload_window
+                first = now - self._upload_logged.get(user_id, 0.0) > cfg.upload_window
+                if first:
+                    self._upload_logged[user_id] = now
+                return Verdict(False, "upload_flood", "Too many uploads", retry, new_block=first, duration=retry - now)
+            q.append(now)
+            return Verdict(True)
 
     # ---------- login brute force ----------
 

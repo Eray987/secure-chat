@@ -15,14 +15,14 @@ from .db import Base, make_engine, make_sessionmaker
 from .ids import IDSConfig, IntrusionDetector
 from .realtime import ConnectionManager
 from .realtime import router as ws_router
-from .routers import admin, auth, messages, users
+from .routers import admin, attachments, auth, messages, users
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
     "connect-src 'self' ws: wss:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 )
 
@@ -92,6 +92,7 @@ def create_app(settings: Settings | None = None, ids_config: IDSConfig | None = 
     app.include_router(users.router)
     app.include_router(messages.router)
     app.include_router(admin.router)
+    app.include_router(attachments.router)
     app.include_router(ws_router)
 
     _mount_frontend(app, settings)

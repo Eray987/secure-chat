@@ -19,6 +19,7 @@ The **Server view** toggle swaps every message for exactly what the database hol
 ## Features
 
 - One-to-one chat in real time over WebSockets, with read receipts, typing and presence
+- Encrypted photos and files (up to 8 MB): photos are resized and stripped of EXIF/GPS data in the browser before encryption
 - End-to-end encryption: ECDH P-256 key agreement, HKDF, AES-256-GCM
 - Passwords never leave the browser; the server only sees a derived authentication key
 - Log in from any browser: your private key is stored server-side in a form only your password can unlock
@@ -50,7 +51,8 @@ sequenceDiagram
 2. **Identity key pair.** On sign-up the browser generates an ECDH P-256 key pair. The private key is encrypted with the wrap key (AES-GCM) before upload, so you can sign in from another device, but the server cannot use it. After unlocking, it is kept as a non-extractable `CryptoKey`.
 3. **Conversation keys.** Both participants compute the same shared secret with ECDH and derive two keys from it with HKDF: an AES-256-GCM key for messages and an HMAC key for spam detection. The sender→recipient direction is bound as additional authenticated data.
 4. **Spam detection without reading messages.** Each message carries an HMAC "repeat tag" of its normalized text. The server can see that the same tag repeats, but without the HMAC key it cannot work out what the message says, not even for short words like "ok".
-5. **Verifying keys.** Each contact's key fingerprint is pinned on first use; if it ever changes, the app warns you and pauses sending. Comparing the 30-digit safety code in person confirms that nobody, the server included, has substituted a key.
+5. **Files.** Each file gets its own random AES-256-GCM key. The browser uploads only the encrypted bytes; the key, IV, file name and type travel inside an end-to-end encrypted message. The server stores an opaque blob and its size, and serves it only to the sender and the recipient.
+6. **Verifying keys.** Each contact's key fingerprint is pinned on first use; if it ever changes, the app warns you and pauses sending. Comparing the 30-digit safety code in person confirms that nobody, the server included, has substituted a key.
 
 ## Intrusion detection
 
@@ -60,6 +62,7 @@ sequenceDiagram
 | Repeated message | same repeat tag 5 times in a row | Sending paused |
 | Escalation | each new block within 24 h | Pause doubles: 30 s, 60 s, 120 s… (max 15 min) |
 | Login brute force | 5 failures per username in 15 min, or 30 per IP | Login locked for 5 min |
+| Upload flood | more than 30 uploads in 10 min, or 100 MB stored per user | Upload refused |
 
 Rules are keyed by the authenticated user id, so renaming yourself does not reset a block. Every block and every failed login is written to the `security_events` table. Thresholds live in `IDSConfig` in [`backend/app/ids.py`](backend/app/ids.py).
 

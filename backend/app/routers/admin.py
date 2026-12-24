@@ -16,7 +16,7 @@ from ..schemas import ActiveBlockOut, AdminOverviewOut, LoginLockOut, SecurityEv
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
-EVENT_KINDS = ("flood", "repeat", "brute_force", "login_failed")
+EVENT_KINDS = ("flood", "repeat", "brute_force", "login_failed", "upload_flood")
 
 
 @router.get("/overview", response_model=AdminOverviewOut)

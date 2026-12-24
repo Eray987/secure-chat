@@ -33,6 +33,8 @@ class Settings:
     # Usernames allowed to open the security dashboard. Register the account first,
     # then add it here, so nobody else can claim the name.
     admin_usernames: frozenset[str] = frozenset()
+    max_attachment_bytes: int = 8 * 1024 * 1024
+    attachment_quota_bytes: int = 100 * 1024 * 1024  # per user; keeps a free database from filling up
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -51,6 +53,8 @@ class Settings:
             token_ttl_minutes=int(os.getenv("TOKEN_TTL_MINUTES", "720")),
             cors_origins=origins,
             static_dir=Path(os.getenv("STATIC_DIR", str(_DEFAULT_STATIC))),
+            max_attachment_bytes=int(os.getenv("MAX_ATTACHMENT_BYTES", str(8 * 1024 * 1024))),
+            attachment_quota_bytes=int(os.getenv("ATTACHMENT_QUOTA_BYTES", str(100 * 1024 * 1024))),
             admin_usernames=frozenset(
                 u.strip().lower() for u in os.getenv("ADMIN_USERNAMES", "").split(",") if u.strip()
             ),

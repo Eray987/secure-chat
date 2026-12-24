@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Peer, type WireMessage } from '../lib/api'
-import { conversationKeys, decryptMessage, encryptMessage, keyFingerprint, type ConversationKeys } from '../lib/crypto'
+import { conversationKeys, decryptMessage, encryptFile, encryptMessage, keyFingerprint, type ConversationKeys } from '../lib/crypto'
+import { encodeFileMessage, MAX_FILE_BYTES, prepareFile } from '../lib/files'
 import { Realtime, type ConnectionState, type ServerEvent } from '../lib/realtime'
 import { getPin, setPin, type Session } from '../lib/session'
 import { ChatPane } from './ChatPane'
@@ -220,8 +221,8 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
   )
 
   const send = useCallback(
-    async (text: string) => {
-      const peerId = activeRef.current
+    async (text: string, toPeerId?: string) => {
+      const peerId = toPeerId ?? activeRef.current
       if (!peerId) return
       const peer = await peerById(peerId)
       const keys = await keysFor(peer)
@@ -248,6 +249,24 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
         }))
     },
     [keysFor, me.id, peerById],
+  )
+
+  /** Encrypt a file in the browser, upload the ciphertext, then send its key in an encrypted message. */
+  const sendFile = useCallback(
+    async (file: File) => {
+      const peerId = activeRef.current
+      if (!peerId) return
+      const prepared = await prepareFile(file)
+      if (prepared.data.byteLength > MAX_FILE_BYTES)
+        throw new Error(`That file is ${Math.ceil(prepared.data.byteLength / 1024 / 1024)} MB. Files can be up to 8 MB.`)
+      const { ciphertext, key, iv } = await encryptFile(prepared.data)
+      const { id } = await api.uploadAttachment(peerId, ciphertext)
+      await send(
+        encodeFileMessage({ id, name: prepared.name, mime: prepared.mime, size: prepared.data.byteLength, key, iv, w: prepared.w, h: prepared.h }),
+        peerId,
+      )
+    },
+    [send],
   )
 
   const lastTypingSent = useRef(0)
@@ -322,7 +341,8 @@ export function ChatApp({ session, onLogout }: { session: Session; onLogout: () 
         blockReason={blockReason}
         keyChanged={!!(activeId && keyChanged[activeId])}
         verified={!!(activeId && verified[activeId])}
-        onSend={send}
+        onSend={(t) => send(t)}
+        onSendFile={sendFile}
         onTyping={notifyTyping}
         onBack={() => setActiveId(null)}
         onAcceptKey={acceptNewKey}

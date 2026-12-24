@@ -191,3 +191,8 @@ class AdminOverviewOut(BaseModel):
     events_24h: dict[str, int]
     active_blocks: list[ActiveBlockOut]
     login_locks: list[LoginLockOut]
+
+
+class AttachmentOut(BaseModel):
+    id: str
+    size: int

@@ -73,6 +73,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T
 }
 
+async function binary(method: 'GET' | 'POST', path: string, body?: ArrayBuffer): Promise<Response> {
+  const headers: Record<string, string> = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (body) headers['Content-Type'] = 'application/octet-stream'
+  let res: Response
+  try {
+    res = await fetch(path, { method, headers, body })
+  } catch {
+    throw new ApiError(0, 'Can’t reach the server. Check your connection and try again.')
+  }
+  if (!res.ok) {
+    if (res.status === 401 && token) onUnauthorized?.()
+    const data = await res.json().catch(() => ({}))
+    throw new ApiError(res.status, typeof data?.detail === 'string' ? data.detail : `Request failed (${res.status})`)
+  }
+  return res
+}
+
 export const api = {
   register: (body: { username: string; auth_key: string; public_key: PublicJwk; wrapped_private_key: WrappedKey }) =>
     request<AuthResponse>('POST', '/api/auth/register', body),
@@ -86,5 +104,8 @@ export const api = {
   adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
   adminEvents: (kind?: string) =>
     request<SecurityEvent[]>('GET', `/api/admin/events${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`),
+  uploadAttachment: async (to: string, data: ArrayBuffer) =>
+    (await (await binary('POST', `/api/attachments?to=${encodeURIComponent(to)}`, data)).json()) as { id: string; size: number },
+  downloadAttachment: async (id: string) => (await binary('GET', `/api/attachments/${encodeURIComponent(id)}`)).arrayBuffer(),
   markRead: (peerId: string) => request<void>('POST', `/api/messages/${encodeURIComponent(peerId)}/read`),
 }

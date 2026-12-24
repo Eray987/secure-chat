@@ -10,6 +10,7 @@ const KIND_LABEL: Record<string, string> = {
   flood: 'Flooding',
   brute_force: 'Login locked',
   login_failed: 'Failed login',
+  upload_flood: 'Too many uploads',
 }
 
 const FILTERS: { value: string; label: string }[] = [

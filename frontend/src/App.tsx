@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { setToken, setUnauthorizedHandler } from './lib/api'
+import { clearFileCache } from './lib/files'
 import { clearSession, loadSession, saveSession, type Session } from './lib/session'
 import { AuthScreen } from './components/AuthScreen'
 import { ChatApp } from './components/ChatApp'
@@ -11,6 +12,7 @@ export default function App() {
   const logout = useCallback(async () => {
     setToken(null)
     setSession(null)
+    clearFileCache()
     await clearSession()
   }, [])
 
